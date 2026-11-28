@@ -192,9 +192,9 @@ void bitset_free(Bitset* bitset, uint32_t freeIndex)
     bitset->Data[arrayIndex] = bitset->Data[arrayIndex] & (~(1ull << bitIndex));
 }
 
-#define vox_BrickWidth 8u
-#define vox_BrickWidthBitShift 3u
-#define vox_BrickWidthBitMask 7u
+#define vox_BrickWidth 4u
+#define vox_BrickWidthBitShift 2u
+#define vox_BrickWidthBitMask 3u
 #define vox_PageWidth 64u
 static uint32_t const vox_PageSize = vox_PageWidth * vox_PageWidth * vox_PageWidth;
 
@@ -230,6 +230,7 @@ static void vox_init()
         },
         .BrickIndices = (uint32_t*)malloc(sizeof(uint32_t) * vox_PageSize)
     };
+    memset(TempPage.BrickIndices, 0xFFFFFFFF, sizeof(uint32_t) * vox_PageSize);
     bitset_init(&TempPage.AllocatedBricks);
 }
 
@@ -314,7 +315,7 @@ static void loadShaders(void)
 {
     void* clearColorSpv;
     size_t clearColorSpvSize;
-    readWholeFile("CompiledAssets/Shaders/clear_color.spv", &clearColorSpv, &clearColorSpvSize);
+    readWholeFile("CompiledAssets/Shaders/clear_color_cs.spv", &clearColorSpv, &clearColorSpvSize);
     ClearColorShader = ib_allocComputePipeline(&Core, (ib_ComputePipelineDesc)
                             {
                                 .ShaderDesc = (ib_ShaderDesc)
@@ -332,7 +333,7 @@ static void loadShaders(void)
 
     void* traceVoxelsSpv;
     size_t traceVoxelsSpvSize;
-    readWholeFile("CompiledAssets/Shaders/trace_voxels.spv", &traceVoxelsSpv, &traceVoxelsSpvSize);
+    readWholeFile("CompiledAssets/Shaders/trace_voxels_cs.spv", &traceVoxelsSpv, &traceVoxelsSpvSize);
     TraceVoxelsShader = ib_allocComputePipeline(&Core, (ib_ComputePipelineDesc)
                             {
                                 .ShaderDesc = (ib_ShaderDesc)
@@ -399,7 +400,7 @@ static void init(void)
     }
 
     vox_init();
-    vox_sinWaveHeightField(&TempPage, 0.125f, 0.75f, 1.5f, 4.0f);
+    vox_sinWaveHeightField(&TempPage, 0.25f, 0.75f, 1.5f, 4.0f);
 }
 
 static void kill(void)
@@ -532,7 +533,7 @@ static void renderScene(SceneFrameData scene)
             ibr_Resource traceBrickBitmasks = ibr_allocTransientBufferResource(graph,
                                                                                 commands,
                                                                                 BrickPool,
-                                                                                sizeof(vox_Brick) * vox_PageSize, ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "PageBricks");
+                                                                                sizeof(vox_Brick) * vox_PageSize, ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "BrickPool");
 
 
 
@@ -639,14 +640,21 @@ const Transform SceneCameraTransform =
     .Scale = 1.0f,
 };
 
+static bool Pause = false;
+static float CurrentTime = 0.0f;
 static void update(void)
 {
+    if (!Pause)
+    {
+        CurrentTime = (float)stm_sec(stm_now());
+    }
+
     SceneFrameData sceneFrameData = (SceneFrameData){0};
     sceneFrameData.Camera.FOV = tanf(1.22173f * 0.5f);
     sceneFrameData.Camera.NearPlane = 0.1f;
     sceneFrameData.Camera.FarPlane = 1000.0f;
     sceneFrameData.Camera.Transform = SceneCameraTransform;
-    sceneFrameData.Camera.Transform.Rotation = cq_axis_angle((cv3) { 0.0f, 1.0f, 0.0f }, (float)stm_sec(stm_now()) * 0.5f);
+    sceneFrameData.Camera.Transform.Rotation = cq_axis_angle((cv3) { 0.0f, 1.0f, 0.0f }, CurrentTime * 0.5f);
     renderScene(sceneFrameData);
 }
 
@@ -670,6 +678,10 @@ static void events(sapp_event const* event)
             system(shaderCompilation);
 
             loadShaders();
+        }
+        else if (event->key_code == SAPP_KEYCODE_P)
+        {
+            Pause = !Pause;
         }
     }
 }

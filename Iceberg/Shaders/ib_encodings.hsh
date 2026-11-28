@@ -267,6 +267,11 @@ uint packZCurve3D_16(uint3 indices)
         | (spreadThirdBits_16(indices.z) << 2u);
 }
 
+uint3 unpackZCurve3D_16(uint curve)
+{
+    return uint3(packThirdBits_16(curve), packThirdBits_16(curve >> 1u), packThirdBits_16(curve >> 2u));
+}
+
 uint packRGBA(float4 v)
 {
     return (uint)(saturate(v.r) * 255.0f)

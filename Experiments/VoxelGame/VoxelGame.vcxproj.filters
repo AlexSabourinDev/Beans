@@ -64,6 +64,9 @@
     <Filter Include="cranberries">
       <UniqueIdentifier>{c2898842-3577-4941-b7cb-d3dbf3c870b9}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Python">
+      <UniqueIdentifier>{ec516e52-3239-4312-a9bc-d487bb094f5c}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\Iceberg\Include\iceberg\ib_allocator.h">
@@ -116,7 +119,6 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <FxCompile Include="..\Python\compile_voxel_game_assets.py" />
     <FxCompile Include="Shaders\clear_color.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
@@ -147,5 +149,16 @@
     <FxCompile Include="Shaders\debug_geometry.hsh">
       <Filter>Shaders</Filter>
     </FxCompile>
+    <FxCompile Include="..\Python\compile_voxel_game_assets.py">
+      <Filter>Python</Filter>
+    </FxCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\Python\compile_shaders.py">
+      <Filter>Python</Filter>
+    </None>
+    <None Include="..\Python\generate_shader_headers.py">
+      <Filter>Python</Filter>
+    </None>
   </ItemGroup>
 </Project>

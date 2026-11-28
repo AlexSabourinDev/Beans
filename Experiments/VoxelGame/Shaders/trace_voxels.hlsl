@@ -173,19 +173,19 @@ void CS(uint2 dispatchThreadID : SV_DispatchThreadID)
         }
         else
         {
-            //rayOrigin = rayOrigin + brickHit.HitT * viewDir;
+            // rayOrigin = rayOrigin + brickHit.HitT * viewDir;
 
             uint pageBrickIndex = packZCurve3D_256((uint3)brickHit.ID);
             uint brickIndex = VoxelPageBricks[pageBrickIndex];
 
-            float voxelWidth = brickWidth / 8.0f;
+            float voxelWidth = brickWidth / 4.0f;
             float3 brickOrigin = brickHit.ID * brickWidth;
 
             VoxelCheck voxelCheck;
             voxelCheck.BrickOffset = brickIndex * 2u; // account for 64 bits
 
-            DDAState brickDDA = initDDA(rayOrigin, viewDir, voxelWidth, 8.0f, brickOrigin);
-            TraceHit voxelHit = traceVolume(brickDDA, viewDir, voxelWidth, 8.0f, voxelCheck);
+            DDAState brickDDA = initDDA(rayOrigin, viewDir, voxelWidth, 4.0f, brickOrigin);
+            TraceHit voxelHit = traceVolume(brickDDA, viewDir, voxelWidth, 4.0f, voxelCheck);
             if (voxelHit.HitT >= 0.0f)
             {
                 float3 voxelOrigin = (voxelHit.ID + 0.5f) * voxelWidth + brickOrigin;
