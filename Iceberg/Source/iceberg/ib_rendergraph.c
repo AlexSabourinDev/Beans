@@ -319,7 +319,7 @@ void ibr_initRenderGraphs(ib_Core* core, ibr_RenderGraph* graphs, uint32_t graph
                                      .flags = VK_FENCE_CREATE_SIGNALED_BIT
                                  }, ib_NoVkAllocator, &graphs[i].FrameFence));
 
-        uint32_t const transientGpuPageSize = 1024 * 1024; // 10MB pages seems large :thinking:
+        uint32_t const transientGpuPageSize = 10 * 1024 * 1024; // 10MB pages seems large :thinking:
         iba_initStackAllocator((iba_StackAllocatorDesc)
                                {
                                    .PageAllocator =

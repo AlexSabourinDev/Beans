@@ -3,26 +3,24 @@ import subprocess
 
 scriptDir = os.path.dirname(os.path.abspath(__file__))
 
-def generateShaderHeader(input, output):
-    basename = os.path.basename(input)
-    filename, ext = os.path.splitext(basename)
-
-    shaderNameList = filename.split("_")
-    for i in range(len(shaderNameList)):
-        shaderNameList[i] = shaderNameList[i].capitalize()
-    shaderName = "".join(shaderNameList)
-
+def generateShaderHeaders(inputFilePath, outputFilePath, inputFiles, outputFiles, shaderNames):
+    shaderNames = ",".join(shaderNames)
+    inputFileString = ",".join(inputFiles)
+    outputFileString = ",".join(outputFiles)
     codegenArgs = [f"{scriptDir}/../x64/Debug/ShaderHeaderGenerator.exe",
-                               f"-i = {input}",
-                               f"-o = {output}",
-                               f"-n = {shaderName}"]
+                               f"-ip = \'{inputFilePath}\'",
+                               f"-op = \'{outputFilePath}\'",
+                               f"-if = \'{inputFileString}\'",
+                               f"-of = \'{outputFileString}\'",
+                               f"-n = \'{shaderNames}\'"]
 
     codegenArgs[1] = codegenArgs[1].replace("\\", "/")
     codegenArgs[2] = codegenArgs[2].replace("\\", "/")
 
     commandLine = " ".join(codegenArgs)
     
-    print(f"Generating {filename}.h")
+    print(f"Generating {outputFileString}")
+    print(f"Running {commandLine}")
     subprocess.run(commandLine, capture_output=True)
 
 

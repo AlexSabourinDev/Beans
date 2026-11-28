@@ -72,4 +72,70 @@ float random( float2 p )
     return frac( cos( dot(p,K1) ) * 12345.6789 );
 }
 
+struct Transform
+{
+    float4 Rotation;
+    float3 Position;
+    float Scale;
+};
+
+float4 quatConjugate(float4 q)
+{
+    return float4(-q.x, -q.y, -q.z, q.w);
+}
+
+float4 quatInverse(float4 q)
+{
+    return quatConjugate(q);
+}
+
+// https://fgiesen.wordpress.com/2019/02/09/rotating-a-single-vector-using-a-quaternion/
+float3 quatRotate(float4 rotator, float3 p)
+{
+    float3 t = rotator.xyz * 2.0f;
+    t = cross(t, p);
+
+    float3 res = mad(t, rotator.w, p);
+    return res + cross(rotator.xyz, t);
+}
+
+float3 transformPoint(Transform transform, float3 p)
+{
+    return quatRotate(transform.Rotation, p * transform.Scale) + transform.Position;
+}
+
+float3 invTransformPoint(Transform transform, float3 p)
+{
+    return quatRotate(quatInverse(transform.Rotation), p - transform.Position) / transform.Scale;
+}
+
+float4 projection(float4 projectionConstants, float3 viewPos)
+{
+    float4 clipPos;
+    clipPos.x = viewPos.x * projectionConstants.x;
+    clipPos.y = viewPos.y * projectionConstants.y;
+    clipPos.z = mad(viewPos.z, projectionConstants.z, projectionConstants.w);
+    clipPos.w = viewPos.z;
+    return clipPos;
+}
+
+float3 invProjection(float4 invProjectionConstants, float3 uvw)
+{
+    // Projection is:
+    // u = projectionConstants.x * x / z
+    // v = projectionConstants.y * y / z
+    // w = projectionConstants.z + projectionConstants.w / z
+    // Solve for z:
+    // w - projectionConstants.z = projectionConstants.w / z
+    // 1 / (w - projectionConstants.z) = z / projectionConstants.w
+    // projectionConstants.w / (w - projectionConstants.z) = z
+    float3 pos;
+    pos.z = invProjectionConstants.w / (uvw.z - invProjectionConstants.z);
+    pos.x = (uvw.x * pos.z) * invProjectionConstants.x;
+    pos.y = (uvw.y * pos.z) * invProjectionConstants.y;
+
+    return pos;
+}
+
+
 #endif // IB_MATH_HSH

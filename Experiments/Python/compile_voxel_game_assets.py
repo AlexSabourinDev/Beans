@@ -1,18 +1,15 @@
-from generate_shader_headers import generateShaderHeader
+from generate_shader_headers import generateShaderHeaders
 from compile_shaders import compileShader
 import os
 import argparse
 
 gameDir = f"{os.path.dirname(os.path.abspath(__file__))}/../VoxelGame/"
 
-def generateShader(input, output, outputHeader, type, entry, only_shader):
-    compileShader(f"{gameDir}/{input}", f"{gameDir}/{output}", type, entry)
-    if(not only_shader):
-        generateShaderHeader(f"{gameDir}/{output}", f"{gameDir}/{outputHeader}")
-
 shaders = [
-    ("clear_color", "compute", "CS"),
-    ("trace_voxels", "compute", "CS")]
+    ("clear_color", "clear_color_cs", "compute", "CS"),
+    ("trace_voxels", "trace_voxels_cs", "compute", "CS"),
+    ("debug_geometry", "debug_geometry_vs", "vertex", "VS"),
+    ("debug_geometry", "debug_geometry_ps", "pixel", "PS")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Asset Compiler")
@@ -22,10 +19,21 @@ if __name__ == "__main__":
     if not os.path.exists(f"{gameDir}/ShaderHeaders/"):
         os.mkdir(f"{gameDir}/ShaderHeaders/")
 
+    shaderHeaderInputs = []
+    shaderHeaderOutputs = []
+    shaderNames = []
     for shader in shaders:
-        generateShader(f"Shaders/{shader[0]}.hlsl",
-                       f"CompiledAssets/Shaders/{shader[0]}.spv",
-                       f"ShaderHeaders/{shader[0]}.h",
-                       shader[1],
-                       shader[2],
-                       args.only_shaders)
+        spvOutput = f"{gameDir}/CompiledAssets/Shaders/{shader[1]}.spv"
+        compileShader(f"{gameDir}/Shaders/{shader[0]}.hlsl", spvOutput, shader[2], shader[3])
+        shaderHeaderInputs.append(f"{shader[1]}.spv")
+        shaderHeaderOutputs.append(f"{shader[1]}.h")
+
+        shaderNameList = shader[1].split("_")
+        shaderNameList[-1] = shaderNameList[-1].upper()
+        for i in range(len(shaderNameList)-1):
+            shaderNameList[i] = shaderNameList[i].capitalize()
+        shaderName = "".join(shaderNameList)
+        shaderNames.append(shaderName)
+
+    if(not args.only_shaders):
+        generateShaderHeaders(f"{gameDir}/CompiledAssets/Shaders/", f"{gameDir}/ShaderHeaders/", shaderHeaderInputs, shaderHeaderOutputs, shaderNames)

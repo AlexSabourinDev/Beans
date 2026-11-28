@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 
 #define STB_DS_IMPLEMENTATION
 #include "stb_ds.h"
@@ -112,25 +113,33 @@ void collectTypes(SpvReflectTypeDescription*** typeCollection, SpvReflectTypeDes
     }
 }
 
-static char const* scalarTypeToText(SpvReflectTypeDescription* type)
+static void scalarTypeToText(SpvReflectTypeDescription* type, char* typeBuffer)
 {
-    char const* scalarType = "Error";
     if (type->type_flags & SPV_REFLECT_TYPE_FLAG_INT)
     {
+        char const* scalarType = "Error";
         if (type->traits.numeric.scalar.signedness)
         {
-            scalarType = "int32_t";
+            scalarType = "int";
         }
         else
         {
-            scalarType = "uint32_t";
+            scalarType = "uint";
         }
+        sprintf(typeBuffer, "%s%u_t", scalarType, type->traits.numeric.scalar.width);
     }
     else if (type->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT)
     {
-        scalarType = "float";
+        sprintf(typeBuffer, "float");
     }
-    return scalarType;
+    else if (type->type_flags & SPV_REFLECT_TYPE_FLAG_BOOL)
+    {
+        sprintf(typeBuffer, "bool");
+    }
+    else
+    {
+        sprintf(typeBuffer, "Error");
+    }
 }
 
 char const* sanitizeTypeName(char const* name)
@@ -145,9 +154,41 @@ char const* sanitizeTypeName(char const* name)
     return name;
 }
 
+void memberToText(SpvReflectTypeDescription* type, char* typeBuffer)
+{
+    bool isPOD = (type->type_flags & SPV_REFLECT_TYPE_FLAG_BOOL) || (type->type_flags & SPV_REFLECT_TYPE_FLAG_INT) || (type->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT);
+    if (type->type_flags & SPV_REFLECT_TYPE_FLAG_MATRIX)
+    {
+        char scalarType[32];
+        scalarTypeToText(type, scalarType);
+        sprintf(typeBuffer, "%s %s[%u][%u]", scalarType, type->struct_member_name, type->traits.numeric.matrix.row_count, type->traits.numeric.matrix.column_count);
+    }
+    else if (type->type_flags & SPV_REFLECT_TYPE_FLAG_VECTOR)
+    {
+        char scalarType[32];
+        scalarTypeToText(type, scalarType);
+        sprintf(typeBuffer, "%s %s[%u]", scalarType, type->struct_member_name, type->traits.numeric.vector.component_count);
+    }
+    else if (type->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT)
+    {
+        sprintf(typeBuffer, "sg_%s %s", sanitizeTypeName(type->type_name), type->struct_member_name);
+    }
+    else if (isPOD)
+    {
+        char scalarType[32];
+        scalarTypeToText(type, scalarType);
+        sprintf(typeBuffer, "%s %s", scalarType, type->struct_member_name);
+    }
+    else
+    {
+        assert(false);
+    }
+}
+
 void printType(FILE *file, SpvReflectTypeDescription* sourceType)
 {
-    if (sourceType->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT)
+    bool isPOD = sourceType->type_flags & (SPV_REFLECT_TYPE_FLAG_INT | SPV_REFLECT_TYPE_FLAG_BOOL | SPV_REFLECT_TYPE_FLAG_FLOAT);
+    if ((sourceType->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT) && !isPOD)
     {
         fprintf(file, "typedef struct sg_%s\n", sanitizeTypeName(sourceType->type_name));
         fprintf(file, "{\n");
@@ -155,49 +196,84 @@ void printType(FILE *file, SpvReflectTypeDescription* sourceType)
         {
             SpvReflectTypeDescription* member = &sourceType->members[i];
 
-            if (member->type_flags & SPV_REFLECT_TYPE_FLAG_BOOL)
-            {
-                fprintf(file, "\tbool %s;\n", member->struct_member_name);
-            }
-            else if (member->type_flags & SPV_REFLECT_TYPE_FLAG_MATRIX)
-            {
-                char const* scalarType = scalarTypeToText(member);
-                fprintf(file, "\t%s %s[%u][%u];\n", scalarType, member->struct_member_name, member->traits.numeric.matrix.row_count, member->traits.numeric.matrix.column_count);
-            }
-            else if (member->type_flags & SPV_REFLECT_TYPE_FLAG_VECTOR)
-            {
-                char const* scalarType = scalarTypeToText(member);
-                fprintf(file, "\t%s %s[%u];\n", scalarType, member->struct_member_name, member->traits.numeric.vector.component_count);
-            }
-            else if (member->type_flags & SPV_REFLECT_TYPE_FLAG_INT)
-            {
-                char const* scalarType;
-                if (member->traits.numeric.scalar.signedness)
-                {
-                    scalarType = "int";
-                }
-                else
-                {
-                    scalarType = "uint";
-                }
-                fprintf(file, "\t%s%u_t %s;\n", scalarType, member->traits.numeric.scalar.width, member->struct_member_name);
-            }
-            else if (member->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT)
-            {
-                fprintf(file, "\tfloat %s;\n", member->struct_member_name);
-            }
-            else if (member->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT)
-            {
-                fprintf(file, "\tsg_%s %s;\n", sanitizeTypeName(member->type_name), member->struct_member_name);
-            }
-            else
-            {
-                assert(false);
-            }
+            char memberText[128];
+            memberToText(member, memberText);
+            fprintf(file, "\t%s;\n", memberText);
         }
         fprintf(file, "} sg_%s;\n", sanitizeTypeName(sourceType->type_name));
         fprintf(file, "\n");
     }
+}
+
+char* tokenize(char const** iter, char delim)
+{
+    char const* iterBegin = *iter;
+    for (;**iter != 0 && **iter != delim; (*iter)++)
+    {
+    }
+
+    if (*iter == iterBegin)
+    {
+        return NULL;
+    }
+
+    size_t tokenLength = *iter - iterBegin;
+    char* token = malloc(tokenLength + 1);
+    memcpy(token, iterBegin, tokenLength);
+    token[tokenLength] = 0;
+
+    // consume the delimiter
+    if (**iter == delim)
+    {
+        (*iter)++;
+    }
+
+    return token;
+}
+
+typedef struct
+{
+    SpvReflectTypeDescription* SpvType;
+    char* FileName;
+} TypeToGenerate;
+
+int compareTypeNames(void const* left, void const* right)
+{
+    return strcmp(sanitizeTypeName(((TypeToGenerate*)left)->SpvType->type_name), sanitizeTypeName(((TypeToGenerate*)right)->SpvType->type_name));
+}
+
+char* standardizeFileName(char const* name)
+{
+    uint32_t upperCaseCount = 0;
+    uint32_t stringSize = 0;
+    for (char const* iter = name; (*iter) != 0; iter++)
+    {
+        if (isupper(*iter))
+        {
+            upperCaseCount++;
+        }
+        stringSize++;
+    }
+
+    // Add an _ before every upper case letter, except the first
+    // Doesn't handle ALL UPPER CASE.
+    uint32_t newStringSize = stringSize + upperCaseCount - 1;
+    char* newFileName = (char*)malloc(newStringSize + 1);
+
+    char* writeIter = newFileName;
+    for (char const* iter = name; (*iter) != 0; iter++, writeIter++)
+    {
+        // Only underscore on subsequent capital letters
+        if (isupper(*iter) && iter != name)
+        {
+            *writeIter = '_';
+            writeIter++;
+        }
+        *writeIter = tolower(*iter);
+    }
+    *writeIter = 0;
+
+    return newFileName;
 }
 
 int main(int argc, char* argv[])
@@ -207,92 +283,225 @@ int main(int argc, char* argv[])
         .argv = argv
     });
 
-    if (!sargs_exists("-i")
-        || !sargs_exists("-o")
+    if (!sargs_exists("-ip")
+        || !sargs_exists("-op")
+        || !sargs_exists("-if")
+        || !sargs_exists("-of")
         || !sargs_exists("-n"))
     {
         printf("One of our arguments is missing.");
         return 1;
     }
 
-    const char* inputPath = sargs_value("-i");
-    const char* outputPath = sargs_value("-o");
-    const char* pipelineName = sargs_value("-n");
+    char const * inputPath = sargs_value("-ip");
+    char const * outputPath = sargs_value("-op");
+    char const * inputFiles = sargs_value("-if");
+    char const * outputFiles = sargs_value("-of");
+    char const * pipelineNames = sargs_value("-n");
 
-    char* spirvFile = NULL;
-    size_t spirvFileSize;
-    readWholeFile(inputPath, &spirvFile, &spirvFileSize);
+    char const *inputFilesIter = inputFiles;
+    char const *outputFilesIter = outputFiles;
+    char const *pipelineNamesIter = pipelineNames;
 
-    SpvReflectShaderModule module;
-    SpvReflectResult result = spvReflectCreateShaderModule(spirvFileSize, spirvFile, &module);
-    assert(result == SPV_REFLECT_RESULT_SUCCESS);
+    TypeToGenerate* allGeneratedTypes = NULL;
+    SpvReflectShaderModule** activeModules = NULL;
 
-    uint32_t descriptorBindingCount = 0;
-    result = spvReflectEnumerateDescriptorBindings(&module, &descriptorBindingCount, NULL);
-    assert(result == SPV_REFLECT_RESULT_SUCCESS);
-    SpvReflectDescriptorBinding** descriptorBindings =
-        (SpvReflectDescriptorBinding**)malloc(descriptorBindingCount * sizeof(SpvReflectDescriptorBinding*));
-    result = spvReflectEnumerateDescriptorBindings(&module, &descriptorBindingCount, descriptorBindings);
-    assert(result == SPV_REFLECT_RESULT_SUCCESS);
-
-    FILE *outputHeader = fopen(outputPath, "w");
-    fprintf(outputHeader, "// Generated header file for %s.\n", pipelineName);
-
-    fprintf(outputHeader, "#include <iceberg/ib_core.h>\n");
-    fprintf(outputHeader, "#include <stdint.h>\n");
-    fprintf(outputHeader, "\n");
-
-    SpvReflectTypeDescription** typesToGenerate = NULL;
-
-    // Print input bindings
+    while (true)
     {
-        fprintf(outputHeader, "typedef enum sg_%sInputEnum\n", pipelineName);
-        fprintf(outputHeader, "{\n");
-        for (uint32_t i = 0; i < descriptorBindingCount; i++)
+        char* inputFile = tokenize(&inputFilesIter, ',');
+        char* outputFile = tokenize(&outputFilesIter, ',');
+        char* pipelineName = tokenize(&pipelineNamesIter, ',');
+
+        if(inputFile == NULL || outputFile == NULL || pipelineName == NULL)
         {
-            fprintf(outputHeader, "\t%s_%s = %u,\n", pipelineName, descriptorBindings[i]->name, i);
+            break;
         }
-        fprintf(outputHeader, "} sg_%sInputEnum;\n", pipelineName);
+
+        char inputFilePath[256];
+        sprintf(inputFilePath, "%s%s", inputPath, inputFile);
+
+        char outputFilePath[256];
+        sprintf(outputFilePath, "%s%s", outputPath, outputFile);
+
+        char* spirvFile = NULL;
+        size_t spirvFileSize;
+        readWholeFile(inputFilePath, &spirvFile, &spirvFileSize);
+
+        SpvReflectShaderModule* module = malloc(sizeof(SpvReflectShaderModule));
+        SpvReflectResult result = spvReflectCreateShaderModule(spirvFileSize, spirvFile, module);
+        assert(result == SPV_REFLECT_RESULT_SUCCESS);
+
+        uint32_t descriptorBindingCount = 0;
+        result = spvReflectEnumerateDescriptorBindings(module, &descriptorBindingCount, NULL);
+        assert(result == SPV_REFLECT_RESULT_SUCCESS);
+        SpvReflectDescriptorBinding** descriptorBindings =
+            (SpvReflectDescriptorBinding* *)malloc(descriptorBindingCount * sizeof(SpvReflectDescriptorBinding*));
+        result = spvReflectEnumerateDescriptorBindings(module, &descriptorBindingCount, descriptorBindings);
+        assert(result == SPV_REFLECT_RESULT_SUCCESS);
+
+        FILE *outputHeader = fopen(outputFilePath, "w");
+        fprintf(outputHeader, "#pragma once\n");
+        fprintf(outputHeader, "// Generated header file for %s.\n", pipelineName);
+
+        fprintf(outputHeader, "#include <iceberg/ib_core.h>\n");
+        fprintf(outputHeader, "#include <stdint.h>\n");
+        fprintf(outputHeader, "\n");
+
+        SpvReflectTypeDescription** typesToGenerate = NULL;
+
+        // Print input bindings
+        {
+            fprintf(outputHeader, "typedef enum sg_%sInputEnum\n", pipelineName);
+            fprintf(outputHeader, "{\n");
+            for (uint32_t i = 0; i < descriptorBindingCount; i++)
+            {
+                fprintf(outputHeader, "\t%s_%s = %u,\n", pipelineName, descriptorBindings[i]->name, i);
+            }
+            fprintf(outputHeader, "} sg_%sInputEnum;\n", pipelineName);
+
+            fprintf(outputHeader, "\n");
+
+            fprintf(outputHeader, "static ib_ShaderInputDesc const sg_%sInputs[] = \n", pipelineName);
+            fprintf(outputHeader, "{\n");
+            for (uint32_t i = 0; i < descriptorBindingCount; i++)
+            {
+                fprintf(outputHeader, "\t{ .Shaders = %s, .Type = %s, .UseImmutableSamplers = %s },\n",
+                        shaderModuleToString(module->shader_stage),
+                        descriptorTypeToString(descriptorBindings[i]->descriptor_type),
+                        descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER ? "true" : "false");
+
+                if (descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+                {
+                    collectTypes(&typesToGenerate, descriptorBindings[i]->type_description);
+                }
+                else if (descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                {
+                    // The type for storage buffer is the storage buffer type, not the stored type which is what we care about. Thats the first member.
+                    SpvReflectTypeDescription* underlyingArrayType = &descriptorBindings[i]->type_description->members[0];
+                    collectTypes(&typesToGenerate, underlyingArrayType);
+                }
+            }
+            fprintf(outputHeader, "};\n");
+        }
 
         fprintf(outputHeader, "\n");
 
-        fprintf(outputHeader, "static ib_ShaderInputDesc const sg_%sInputs[] = \n", pipelineName);
-        fprintf(outputHeader, "{\n");
-        for (uint32_t i = 0; i < descriptorBindingCount; i++)
+        if (module->spirv_execution_model == SpvExecutionModelGLCompute)
         {
-            fprintf(outputHeader, "\t{ .Shaders = %s, .Type = %s, .UseImmutableSamplers = %s },\n",
-                shaderModuleToString(module.shader_stage),
-                descriptorTypeToString(descriptorBindings[i]->descriptor_type),
-                descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER ? "true" : "false");
+            fprintf(outputHeader, "const struct { uint32_t x, y, z; } sg_%sThreadGroupSize = { %u, %u, %u };\n",
+                    pipelineName,
+                    module->entry_points[0].local_size.x, module->entry_points[0].local_size.y, module->entry_points[0].local_size.z);
+            fprintf(outputHeader, "\n");
+        }
 
-            if (descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-                descriptorBindings[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        for (int32_t i = stbds_arrlen(typesToGenerate) - 1; i >= 0; i--)
+        {
+            if ((typesToGenerate[i]->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT))
             {
-                collectTypes(&typesToGenerate, descriptorBindings[i]->type_description);
+                TypeToGenerate typeToGenerate;
+                typeToGenerate.SpvType = typesToGenerate[i];
+                typeToGenerate.FileName = standardizeFileName(sanitizeTypeName(typesToGenerate[i]->type_name));
+
+                fprintf(outputHeader, "#include \"%s.h\"\n", typeToGenerate.FileName);
+
+                stbds_arrput(allGeneratedTypes, typeToGenerate);
             }
         }
-        fprintf(outputHeader, "};\n");
+
+        stbds_arrfree(typesToGenerate);
+
+        fclose(outputHeader);
+
+        free(descriptorBindings);
+        free(inputFile);
+        free(outputFile);
+        free(pipelineName);
+        
+        stbds_arrput(activeModules, module);
     }
 
-    fprintf(outputHeader, "\n");
-
-    for (int32_t i = stbds_arrlen(typesToGenerate) - 1; i >= 0; i--)
+    if (stbds_arrlen(allGeneratedTypes) > 0)
     {
-        printType(outputHeader, typesToGenerate[i]);
-    }
-    stbds_arrfree(typesToGenerate);
+        qsort(allGeneratedTypes, stbds_arrlen(allGeneratedTypes), sizeof(TypeToGenerate), &compareTypeNames);
 
-    if (module.spirv_execution_model == SpvExecutionModelGLCompute)
+        TypeToGenerate* currentTypeForComparison = &allGeneratedTypes[0];
+        for (int32_t i = 1; i < stbds_arrlen(allGeneratedTypes); i++)
+        {
+            char const* leftName = sanitizeTypeName(currentTypeForComparison->SpvType->type_name);
+
+            SpvReflectTypeDescription* rightType = allGeneratedTypes[i].SpvType;
+            char const* rightName = sanitizeTypeName(rightType->type_name);
+
+            // Same name? Validate that the types match.
+            if (strcmp(leftName, rightName) == 0)
+            {
+                bool doTypesMatch = true;
+                bool sameMemberCount = currentTypeForComparison->SpvType->member_count == rightType->member_count;
+                doTypesMatch |= sameMemberCount;
+
+                if (sameMemberCount)
+                {
+                    for (uint32_t m = 0; m < currentTypeForComparison->SpvType->member_count; m++)
+                    {
+                        SpvReflectTypeDescription* leftMember = &currentTypeForComparison->SpvType->members[m];
+                        SpvReflectTypeDescription* rightMember = &rightType->members[m];
+
+                        char leftMemberText[128];
+                        char rightMemberText[128];
+                        memberToText(leftMember, leftMemberText);
+                        memberToText(rightMember, rightMemberText);
+
+                        doTypesMatch |= (strcmp(leftMemberText, rightMemberText) == 0);
+                    }
+                }
+
+                if (!doTypesMatch)
+                {
+                    printf("Multiple definitions of %s have different members. Reflection cannot disambiguate. Abandoning generation.", leftName);
+                    return 1;
+                }
+            }
+            else
+            {
+                // No ambiguous types, generate header.
+                char outputStructHeader[256];
+                sprintf(outputStructHeader, "%s/%s.h", outputPath, currentTypeForComparison->FileName);
+                free(currentTypeForComparison->FileName);
+
+                FILE *outputHeader = fopen(outputStructHeader, "w");
+                fprintf(outputHeader, "#pragma once\n");
+                printType(outputHeader, currentTypeForComparison->SpvType);
+                fclose(outputHeader);
+
+                currentTypeForComparison = &allGeneratedTypes[i];
+            }
+        }
+
+        // Write out final type.
+        // TODO share code
+        {
+            char outputStructHeader[256];
+            sprintf(outputStructHeader, "%s/%s.h", outputPath, currentTypeForComparison->FileName);
+            free(currentTypeForComparison->FileName);
+
+            FILE *outputHeader = fopen(outputStructHeader, "w");
+            fprintf(outputHeader, "#pragma once\n");
+            printType(outputHeader, currentTypeForComparison->SpvType);
+            fclose(outputHeader);
+        }
+    }
+    stbds_arrfree(allGeneratedTypes);
+
+    for (int32_t i = 0; i < stbds_arrlen(activeModules); i++)
     {
-        fprintf(outputHeader, "const struct { uint32_t x, y, z; } sg_%sThreadGroupSize = { %u, %u, %u };\n",
-            pipelineName,
-            module.entry_points[0].local_size.x, module.entry_points[0].local_size.y, module.entry_points[0].local_size.z);
+        spvReflectDestroyShaderModule(activeModules[i]);
     }
 
-    fclose(outputHeader);
-
-    free(descriptorBindings);
-    spvReflectDestroyShaderModule(&module);
+    //for (int32_t i = stbds_arrlen(typesToGenerate) - 1; i >= 0; i--)
+    //{
+    //    printType(outputHeader, typesToGenerate[i]);
+    //}
+    //stbds_arrfree(typesToGenerate);
 
     return 0;
 }

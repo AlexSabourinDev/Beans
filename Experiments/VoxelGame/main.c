@@ -10,8 +10,9 @@
 
 #include <cranberries/cranberry_math.h>
 
-#include "ShaderHeaders/clear_color.h"
-#include "ShaderHeaders/trace_voxels.h"
+#include "ShaderHeaders/clear_color_cs.h"
+#include "ShaderHeaders/trace_voxels_cs.h"
+#include "ShaderHeaders/debug_geometry_vs.h"
 
 #include <math.h>
 
@@ -203,10 +204,7 @@ typedef struct vox_Page
     uint32_t* BrickIndices;
 } vox_Page;
 
-typedef struct vox_Brick
-{
-    uint64_t Voxels;
-} vox_Brick;
+typedef uint64_t vox_Brick;
 
 static vox_Brick* BrickPool;
 static Bitset BrickPoolAllocator;
@@ -215,6 +213,7 @@ static vox_Page TempPage;
 static void vox_init()
 {
     BrickPool = (vox_Brick*)malloc(sizeof(vox_Brick) * vox_PageSize);
+    memset(BrickPool, 0, sizeof(vox_Brick) * vox_PageSize);
     BrickPoolAllocator = (Bitset)
     {
         .Data = (uint64_t*)malloc(sizeof(uint64_t) * (vox_PageSize >> bitset_IndexToBitShift)),
@@ -274,7 +273,7 @@ static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float 
 
                     cu3 localVoxelId = { x & vox_BrickWidthBitMask, y & vox_BrickWidthBitMask, z & vox_BrickWidthBitMask };
                     uint32_t localVoxelIndex = zCurve3D_16(localVoxelId);
-                    brick->Voxels = brick->Voxels | (1ull << localVoxelIndex);
+                    *brick = *brick | (1ull << localVoxelIndex);
                 }
             }
         }
@@ -327,7 +326,7 @@ static void loadShaders(void)
                                 },
                                 .ShaderInputs =
                                 {
-                                    { ib_staticArrayRange(sg_ClearColorInputs) }
+                                    { ib_staticArrayRange(sg_ClearColorCSInputs) }
                                 }
                             });
 
@@ -345,7 +344,7 @@ static void loadShaders(void)
                                 },
                                 .ShaderInputs =
                                 {
-                                    { ib_staticArrayRange(sg_TraceVoxelsInputs) }
+                                    { ib_staticArrayRange(sg_TraceVoxelsCSInputs) }
                                 }
                             });
 }
@@ -484,18 +483,18 @@ static void renderScene(SceneFrameData scene)
 
             ib_ShaderInput shaderData = ibr_resourcesToShaderInput(graph, (ibr_ResourceToShaderInputDesc)
                                                                    {
-                                                                       .ShaderInputs = ib_staticArrayRange(sg_ClearColorInputs),
+                                                                       .ShaderInputs = ib_staticArrayRange(sg_ClearColorCSInputs),
                                                                        .Layout = &ClearColorShader.InlineShaderInputLayouts[0],
                                                                        .Resources = ib_staticArrayRange((ibr_Resource*[])
                                                                                                         {
-                                                                                                            [ClearColor_Output] = &renderOutput,
-                                                                                                            [ClearColor_Constants] = &clearColorConstants
+                                                                                                            [ClearColorCS_Output] = &renderOutput,
+                                                                                                            [ClearColorCS_Constants] = &clearColorConstants
                                                                                                         })
                                                                    });
 
             ib_bindShaderInputToCompute(commands, &ClearColorShader, &shaderData);
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, ClearColorShader.VulkanPipeline);
-            vkCmdDispatch(commands, cu_div_ceil(graph->ScreenExtent.width, sg_ClearColorThreadGroupSize.x), cu_div_ceil(graph->ScreenExtent.height, sg_ClearColorThreadGroupSize.y), 1u);
+            vkCmdDispatch(commands, cu_div_ceil(graph->ScreenExtent.width, sg_ClearColorCSThreadGroupSize.x), cu_div_ceil(graph->ScreenExtent.height, sg_ClearColorCSThreadGroupSize.y), 1u);
 
             ibr_endComputePass(graph, commands);
         }
@@ -525,6 +524,17 @@ static void renderScene(SceneFrameData scene)
                                                                                 sizeof(uint64_t) * TempPage.AllocatedBricks.Size, ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "PageBitmask");
 
 
+            ibr_Resource tracePageBricks = ibr_allocTransientBufferResource(graph,
+                                                                                commands,
+                                                                                TempPage.BrickIndices,
+                                                                                sizeof(uint32_t) * vox_PageSize, ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "PageBricks");
+
+            ibr_Resource traceBrickBitmasks = ibr_allocTransientBufferResource(graph,
+                                                                                commands,
+                                                                                BrickPool,
+                                                                                sizeof(vox_Brick) * vox_PageSize, ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "PageBricks");
+
+
 
             ibr_beginComputePass(graph, commands, (ibr_BeginComputePassDesc)
                                  {
@@ -533,24 +543,28 @@ static void renderScene(SceneFrameData scene)
                                          ibr_textureState(&renderOutput, ibr_TextureState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                          ibr_bufferState(&traceVoxelsConstants, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                          ibr_bufferState(&tracePageBitmask, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&tracePageBricks, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&traceBrickBitmasks, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                      }
                                  });
 
             ib_ShaderInput shaderData = ibr_resourcesToShaderInput(graph, (ibr_ResourceToShaderInputDesc)
                                                                    {
-                                                                       .ShaderInputs = ib_staticArrayRange(sg_TraceVoxelsInputs),
+                                                                       .ShaderInputs = ib_staticArrayRange(sg_TraceVoxelsCSInputs),
                                                                        .Layout = &TraceVoxelsShader.InlineShaderInputLayouts[0],
                                                                        .Resources = ib_staticArrayRange((ibr_Resource*[])
                                                                                                         {
-                                                                                                            [TraceVoxels_Output] = &renderOutput,
-                                                                                                            [TraceVoxels_Constants] = &traceVoxelsConstants,
-                                                                                                            [TraceVoxels_VoxelPageBitmasks] = &tracePageBitmask,
+                                                                                                            [TraceVoxelsCS_Output] = &renderOutput,
+                                                                                                            [TraceVoxelsCS_Constants] = &traceVoxelsConstants,
+                                                                                                            [TraceVoxelsCS_VoxelPageBitmasks] = &tracePageBitmask,
+                                                                                                            [TraceVoxelsCS_VoxelPageBricks] = &tracePageBricks,
+                                                                                                            [TraceVoxelsCS_VoxelBrickBitmasks] = &traceBrickBitmasks,
                                                                                                         })
                                                                    });
 
             ib_bindShaderInputToCompute(commands, &TraceVoxelsShader, &shaderData);
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, TraceVoxelsShader.VulkanPipeline);
-            vkCmdDispatch(commands, cu_div_ceil(graph->ScreenExtent.width, sg_TraceVoxelsThreadGroupSize.x), cu_div_ceil(graph->ScreenExtent.height, sg_TraceVoxelsThreadGroupSize.y), 1u);
+            vkCmdDispatch(commands, cu_div_ceil(graph->ScreenExtent.width, sg_TraceVoxelsCSThreadGroupSize.x), cu_div_ceil(graph->ScreenExtent.height, sg_TraceVoxelsCSThreadGroupSize.y), 1u);
 
             ibr_endComputePass(graph, commands);
         }
@@ -620,7 +634,7 @@ static void renderScene(SceneFrameData scene)
 
 const Transform SceneCameraTransform =
 {
-    .Position = { 32.0f, 16.0f, 16.0f },
+    .Position = { 32.0f, 8.0f, 16.0f },
     .Rotation = { 0.0f, 0.0f, 0.0f, 1.0f },
     .Scale = 1.0f,
 };

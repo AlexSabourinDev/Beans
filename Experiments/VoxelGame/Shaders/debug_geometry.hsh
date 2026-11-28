@@ -1,0 +1,35 @@
+struct DebugGeoVertex
+{
+    float3 WorldSpacePos;
+    uint Color;
+};
+
+struct DebugGeoConstants
+{
+    uint64_t DebugLineBuffer;
+    uint MaxLineVertices;
+};
+
+void debugGeo_AddLine(DebugGeoConstants constantData, float3 startWorldSpace, uint startColor, float3 endWorldSpace, uint endColor)
+{
+    vk::BufferPointer<uint> vertexCount = vk::BufferPointer<uint>(constantData.DebugLineBuffer);
+
+    uint writeOffset;
+    InterlockedAdd(vertexCount.Get(), 2u, writeOffset);
+
+    if (writeOffset > constantData.MaxLineVertices || writeOffset + 1 > constantData.MaxLineVertices)
+    {
+        printf("Out of debug geometry space for lines. Must increase capacity");
+        return;
+    }
+
+    DebugGeoVertex startVertex;
+    startVertex.WorldSpacePos = startWorldSpace;
+    startVertex.Color = startColor;
+    vk::RawBufferStore(constantData.DebugLineBuffer + sizeof(uint) + writeOffset * sizeof(DebugGeoVertex), startVertex);
+
+    DebugGeoVertex endVertex;
+    endVertex.WorldSpacePos = startWorldSpace;
+    endVertex.Color = startColor;
+    vk::RawBufferStore(constantData.DebugLineBuffer + sizeof(uint) + (writeOffset + 1) * sizeof(DebugGeoVertex), endVertex);
+}

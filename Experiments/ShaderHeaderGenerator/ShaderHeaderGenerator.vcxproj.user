@@ -1,11 +1,11 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <LocalDebuggerCommandArguments>-i="C:\\Users\\Alex\\Desktop\\Development\\Beans\\Experiments\\CompiledAssets\\Shaders\\triangle_culling.spv" -o="C:\\Users\\Alex\\Desktop\\Development\\Beans\\Experiments\\ShaderHeaders\\triangle_culling.h" -n=TriangleCulling</LocalDebuggerCommandArguments>
+    <LocalDebuggerCommandArguments>-ip = %27C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//CompiledAssets/Shaders/%27 -op = %27C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//ShaderHeaders/%27 -if = %27clear_color_compute.spv,trace_voxels_compute.spv,debug_geometry_vertex.spv,debug_geometry_pixel.spv%27 -of = %27clear_color.h,trace_voxels.h,debug_geometry_vs.h,debug_geometry_ps.h%27 -n = %27ClearColorCompute,TraceVoxelsCompute,DebugGeometryVertex,DebugGeometryPixel%27</LocalDebuggerCommandArguments>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <LocalDebuggerCommandArguments>-i="C:\\Users\\Alex\\Desktop\\Development\\Beans\\Experiments\\CompiledAssets\\Shaders\\triangle_culling.spv" -o="C:\\Users\\Alex\\Desktop\\Development\\Beans\\Experiments\\ShaderHeaders\\triangle_culling.h" -n=TriangleCulling</LocalDebuggerCommandArguments>
+    <LocalDebuggerCommandArguments>-i = 'C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//CompiledAssets/Shaders/clear_color.spv,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//CompiledAssets/Shaders/trace_voxels.spv,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//CompiledAssets/Shaders/debug_geometry.spv,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//CompiledAssets/Shaders/debug_geometry.spv' -o = 'C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//ShaderHeaders/clear_color.h,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//ShaderHeaders/trace_voxels.h,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//ShaderHeaders/debug_geometry_vs.h,C:/Users/Alex/Desktop/Development/Beans/Experiments/Python/../VoxelGame//ShaderHeaders/debug_geometry_ps.h' -n = 'ClearColor,TraceVoxels,DebugGeometry,DebugGeometry'</LocalDebuggerCommandArguments>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
 </Project>
