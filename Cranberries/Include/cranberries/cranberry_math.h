@@ -80,6 +80,11 @@ typedef struct
 	uint32_t x, y;
 } cv2u;
 
+typedef struct 
+{
+	int32_t x, y;
+} cv2i;
+
 typedef struct
 {
 	uint16_t x, y;

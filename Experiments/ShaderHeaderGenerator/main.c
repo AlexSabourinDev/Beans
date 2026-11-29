@@ -354,6 +354,7 @@ int main(int argc, char* argv[])
         SpvReflectTypeDescription** typesToGenerate = NULL;
 
         // Print input bindings
+        if(descriptorBindingCount > 0)
         {
             fprintf(outputHeader, "typedef enum sg_%sInputEnum\n", pipelineName);
             fprintf(outputHeader, "{\n");

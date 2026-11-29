@@ -14,6 +14,7 @@ typedef cv2 sh_float2;
 typedef cv3 sh_float3;
 typedef cv4 sh_float4;
 typedef cv2u sh_uint2;
+typedef cv2i sh_int2;
 typedef cq sh_cq;
 
 // Since Transform is exposed in ib_math, we can't move it here.
@@ -33,6 +34,7 @@ typedef float2 sh_float2;
 typedef float3 sh_float3;
 typedef float4 sh_float4;
 typedef uint2 sh_uint2;
+typedef int2 sh_int2;
 typedef float4 sh_cq;
 typedef Transform sh_Transform;
 
@@ -44,13 +46,19 @@ typedef struct DebugGeoConstants
     uint32_t MaxLineVertices;
 } DebugGeoConstants;
 
+typedef struct DebugData
+{
+    DebugGeoConstants DebugGeo;
+    sh_int2 CursorPos;
+} DebugData;
+
 typedef struct VoxelTraceConstants
 {
     sh_Transform ViewToWorld;
     sh_float4 InvProjection;
     sh_float2 InvOutputDimensions;
 
-    DebugGeoConstants DebugGeoConstants;
+    DebugData Debug;
 } VoxelTraceConstants;
 
 typedef struct DebugGeoVertexConstants
@@ -60,8 +68,23 @@ typedef struct DebugGeoVertexConstants
     uint64_t VertexBufferAddress;
 } DebugGeoVertexConstants;
 
+typedef struct DebugGeoVertex
+{
+    sh_float3 WorldSpacePos;
+    uint32_t Color;
+} DebugGeoVertex;
+
 typedef struct ClearColorConstants
 {
     sh_uint2 OutputDimensions;
     uint32_t Color;
 } ClearColorConstants;
+
+// VkDrawIndirectCommand
+typedef struct IndirectDrawData
+{
+    uint32_t VertexCount;
+    uint32_t InstanceCount;
+    uint32_t FirstVertex;
+    uint32_t FirstInstance;
+} IndirectDrawData;

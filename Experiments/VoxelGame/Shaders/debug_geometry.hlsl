@@ -19,7 +19,7 @@ struct V2F
 
 V2F VS(VertexInput input)
 {
-    DebugGeoVertex vertex = vk::RawBufferLoad<DebugGeoVertex>(VertexConstantData.VertexBufferAddress + sizeof(uint) + input.VertexID * sizeof(DebugGeoVertex));
+    DebugGeoVertex vertex = vk::RawBufferLoad<DebugGeoVertex>(VertexConstantData.VertexBufferAddress + sizeof(IndirectDrawData) + input.VertexID * sizeof(DebugGeoVertex));
     float3 viewSpacePos = invTransformPoint(VertexConstantData.ViewToWorld, vertex.WorldSpacePos);
     float4 clipPos = projection(VertexConstantData.ProjectionConstants, viewSpacePos);
 

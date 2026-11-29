@@ -698,6 +698,11 @@ ibr_ResourceDesc ibr_transientBufferResourceDesc(size_t size, ibr_TransientBuffe
         bufferUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     }
 
+    if ((flags & ibr_TransientBufferFlag_IndirectDrawBit) != 0u)
+    {
+        bufferUsage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    }
+
     return (ibr_ResourceDesc)
     {
         .Type = ibr_ResourceType_Buffer,
@@ -804,11 +809,14 @@ void ibr_writeResources(ibr_RenderGraph* graph, VkCommandBuffer commands, ibr_Wr
 ibr_Resource ibr_allocTransientBufferResource(ibr_RenderGraph* graph, VkCommandBuffer commands, void* data, size_t size, ibr_TransientBufferFlags flags, char const* debugName)
 {
     ibr_Resource resource = ibr_allocPassResource(graph, commands, ibr_transientBufferResourceDesc(size, flags, debugName));
-    ibr_writeResource(graph, commands, &resource, (ibr_WriteData)
-                      {
-                          .Data = data,
-                          .Size = size
-                      });
+    if (data != NULL)
+    {
+        ibr_writeResource(graph, commands, &resource, (ibr_WriteData)
+                          {
+                              .Data = data,
+                              .Size = size
+                          });
+    }
     return resource;
 }
 
@@ -1368,6 +1376,14 @@ ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state,
                 .Resource = resource,
                 .ReleaseAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                 .AcquireAndReleaseStageMask = stage,
+            };
+        case ibr_BufferState_IndirectDraw:
+            return (ibr_ResourceState)
+            {
+                .Resource = resource,
+                .AcquireAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+                .AcquireStageMask = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                .ReleaseStageMask = stage
             };
     }
 

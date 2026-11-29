@@ -1180,7 +1180,7 @@ struct ImGuiIO
     int MetricsActiveWindows;
     ImVec2_c MouseDelta;
     ImGuiContext* Ctx;
-    ImVec2_c MousePos;
+    ImVec2_c CursorPos;
     bool MouseDown[5];
     float MouseWheel;
     float MouseWheelH;
@@ -2355,7 +2355,7 @@ struct ImGuiInputEvent
     ImU32 EventId;
     union
     {
-        ImGuiInputEventMousePos MousePos;
+        ImGuiInputEventMousePos CursorPos;
         ImGuiInputEventMouseWheel MouseWheel;
         ImGuiInputEventMouseButton MouseButton;
         ImGuiInputEventMouseViewport MouseViewport;

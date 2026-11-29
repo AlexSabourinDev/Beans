@@ -140,11 +140,18 @@ void CS(uint2 dispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
+    // TODO: Why does setting depth to anything less than 1 break our inverse projection?
     float3 farPosView = invProjection(Constants.InvProjection, float3(mad(uv, 2.0f, -1.0f), 1.0f));
     float3 farPosWorld = transformPoint(Constants.ViewToWorld, farPosView);
     float3 viewDir = normalize(farPosWorld);
 
     float3 rayOrigin = Constants.ViewToWorld.Position;
+
+    if (all(dispatchThreadID == Constants.Debug.CursorPos))
+    {
+        debugGeo_AddLine(Constants.Debug.DebugGeo, rayOrigin + viewDir * 2.0f, 0xFFFFFFFF,  rayOrigin + viewDir * 2.0f + float3(1.0f, 0.0f, 0.0f), 0xFFFFFFFF);
+        printf("%v3f", farPosView);
+    }
 
     // TODO: Change 64 to page width
     // TODO: Add max step count?

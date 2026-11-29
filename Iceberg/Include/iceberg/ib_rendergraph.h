@@ -216,6 +216,7 @@ typedef enum
     ibr_TransientBufferFlag_MemoryMask = 0x00FF,
     ibr_TransientBufferFlag_UniformBufferBit = 0x0100,
     ibr_TransientBufferFlag_StorageBufferBit = 0x0200,
+    ibr_TransientBufferFlag_IndirectDrawBit = 0x0400,
 } ibr_TransientBufferFlags;
 
 ibr_ResourceDesc ibr_transientBufferResourceDesc(size_t size, ibr_TransientBufferFlags flags, char const* debugName);
@@ -390,7 +391,8 @@ enum
     ibr_BufferState_Read,
     ibr_BufferState_ReadWrite,
     ibr_BufferState_TransferSrc,
-    ibr_BufferState_TransferDst
+    ibr_BufferState_TransferDst,
+    ibr_BufferState_IndirectDraw,
 };
 
 typedef uint32_t ibr_BufferState;
