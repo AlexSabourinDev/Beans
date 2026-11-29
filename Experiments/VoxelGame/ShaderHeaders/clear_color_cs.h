@@ -17,4 +17,3 @@ static ib_ShaderInputDesc const sg_ClearColorCSInputs[] =
 
 const struct { uint32_t x, y, z; } sg_ClearColorCSThreadGroupSize = { 8, 8, 1 };
 
-#include "clear_color_constants.h"

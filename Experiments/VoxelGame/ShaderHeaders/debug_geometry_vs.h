@@ -13,5 +13,3 @@ static ib_ShaderInputDesc const sg_DebugGeometryVSInputs[] =
 	{ .Shaders = VK_SHADER_STAGE_VERTEX_BIT, .Type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .UseImmutableSamplers = false },
 };
 
-#include "transform.h"
-#include "vertex_constants.h"

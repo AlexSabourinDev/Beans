@@ -5,9 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdbool.h>
 
 #define STB_DS_IMPLEMENTATION
 #include "stb_ds.h"
+
+// Disable type generation. For now, just have shared code manually.
+static bool EnableTypeGeneration = false;
 
 static void readWholeFileFromHandle(FILE* file, char** output, size_t* outputSize)
 {
@@ -394,17 +398,20 @@ int main(int argc, char* argv[])
             fprintf(outputHeader, "\n");
         }
 
-        for (int32_t i = stbds_arrlen(typesToGenerate) - 1; i >= 0; i--)
+        if (EnableTypeGeneration)
         {
-            if ((typesToGenerate[i]->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT))
+            for (int32_t i = stbds_arrlen(typesToGenerate) - 1; i >= 0; i--)
             {
-                TypeToGenerate typeToGenerate;
-                typeToGenerate.SpvType = typesToGenerate[i];
-                typeToGenerate.FileName = standardizeFileName(sanitizeTypeName(typesToGenerate[i]->type_name));
+                if ((typesToGenerate[i]->type_flags & SPV_REFLECT_TYPE_FLAG_STRUCT))
+                {
+                    TypeToGenerate typeToGenerate;
+                    typeToGenerate.SpvType = typesToGenerate[i];
+                    typeToGenerate.FileName = standardizeFileName(sanitizeTypeName(typesToGenerate[i]->type_name));
 
-                fprintf(outputHeader, "#include \"%s.h\"\n", typeToGenerate.FileName);
+                    fprintf(outputHeader, "#include \"%s.h\"\n", typeToGenerate.FileName);
 
-                stbds_arrput(allGeneratedTypes, typeToGenerate);
+                    stbds_arrput(allGeneratedTypes, typeToGenerate);
+                }
             }
         }
 
@@ -420,50 +427,68 @@ int main(int argc, char* argv[])
         stbds_arrput(activeModules, module);
     }
 
-    if (stbds_arrlen(allGeneratedTypes) > 0)
+    if (EnableTypeGeneration)
     {
-        qsort(allGeneratedTypes, stbds_arrlen(allGeneratedTypes), sizeof(TypeToGenerate), &compareTypeNames);
-
-        TypeToGenerate* currentTypeForComparison = &allGeneratedTypes[0];
-        for (int32_t i = 1; i < stbds_arrlen(allGeneratedTypes); i++)
+        if (stbds_arrlen(allGeneratedTypes) > 0)
         {
-            char const* leftName = sanitizeTypeName(currentTypeForComparison->SpvType->type_name);
+            qsort(allGeneratedTypes, stbds_arrlen(allGeneratedTypes), sizeof(TypeToGenerate), &compareTypeNames);
 
-            SpvReflectTypeDescription* rightType = allGeneratedTypes[i].SpvType;
-            char const* rightName = sanitizeTypeName(rightType->type_name);
-
-            // Same name? Validate that the types match.
-            if (strcmp(leftName, rightName) == 0)
+            TypeToGenerate* currentTypeForComparison = &allGeneratedTypes[0];
+            for (int32_t i = 1; i < stbds_arrlen(allGeneratedTypes); i++)
             {
-                bool doTypesMatch = true;
-                bool sameMemberCount = currentTypeForComparison->SpvType->member_count == rightType->member_count;
-                doTypesMatch |= sameMemberCount;
+                char const* leftName = sanitizeTypeName(currentTypeForComparison->SpvType->type_name);
 
-                if (sameMemberCount)
+                SpvReflectTypeDescription* rightType = allGeneratedTypes[i].SpvType;
+                char const* rightName = sanitizeTypeName(rightType->type_name);
+
+                // Same name? Validate that the types match.
+                if (strcmp(leftName, rightName) == 0)
                 {
-                    for (uint32_t m = 0; m < currentTypeForComparison->SpvType->member_count; m++)
+                    bool doTypesMatch = true;
+                    bool sameMemberCount = currentTypeForComparison->SpvType->member_count == rightType->member_count;
+                    doTypesMatch |= sameMemberCount;
+
+                    if (sameMemberCount)
                     {
-                        SpvReflectTypeDescription* leftMember = &currentTypeForComparison->SpvType->members[m];
-                        SpvReflectTypeDescription* rightMember = &rightType->members[m];
+                        for (uint32_t m = 0; m < currentTypeForComparison->SpvType->member_count; m++)
+                        {
+                            SpvReflectTypeDescription* leftMember = &currentTypeForComparison->SpvType->members[m];
+                            SpvReflectTypeDescription* rightMember = &rightType->members[m];
 
-                        char leftMemberText[128];
-                        char rightMemberText[128];
-                        memberToText(leftMember, leftMemberText);
-                        memberToText(rightMember, rightMemberText);
+                            char leftMemberText[128];
+                            char rightMemberText[128];
+                            memberToText(leftMember, leftMemberText);
+                            memberToText(rightMember, rightMemberText);
 
-                        doTypesMatch |= (strcmp(leftMemberText, rightMemberText) == 0);
+                            doTypesMatch |= (strcmp(leftMemberText, rightMemberText) == 0);
+                        }
+                    }
+
+                    if (!doTypesMatch)
+                    {
+                        printf("Multiple definitions of %s have different members. Reflection cannot disambiguate. Abandoning generation.", leftName);
+                        return 1;
                     }
                 }
-
-                if (!doTypesMatch)
+                else
                 {
-                    printf("Multiple definitions of %s have different members. Reflection cannot disambiguate. Abandoning generation.", leftName);
-                    return 1;
+                    // No ambiguous types, generate header.
+                    char outputStructHeader[256];
+                    sprintf(outputStructHeader, "%s/%s.h", outputPath, currentTypeForComparison->FileName);
+                    free(currentTypeForComparison->FileName);
+
+                    FILE *outputHeader = fopen(outputStructHeader, "w");
+                    fprintf(outputHeader, "#pragma once\n");
+                    printType(outputHeader, currentTypeForComparison->SpvType);
+                    fclose(outputHeader);
+
+                    currentTypeForComparison = &allGeneratedTypes[i];
                 }
             }
-            else
+
+            // Write out final type.
+            // TODO share code
             {
-                // No ambiguous types, generate header.
                 char outputStructHeader[256];
                 sprintf(outputStructHeader, "%s/%s.h", outputPath, currentTypeForComparison->FileName);
                 free(currentTypeForComparison->FileName);
@@ -472,25 +497,10 @@ int main(int argc, char* argv[])
                 fprintf(outputHeader, "#pragma once\n");
                 printType(outputHeader, currentTypeForComparison->SpvType);
                 fclose(outputHeader);
-
-                currentTypeForComparison = &allGeneratedTypes[i];
             }
         }
-
-        // Write out final type.
-        // TODO share code
-        {
-            char outputStructHeader[256];
-            sprintf(outputStructHeader, "%s/%s.h", outputPath, currentTypeForComparison->FileName);
-            free(currentTypeForComparison->FileName);
-
-            FILE *outputHeader = fopen(outputStructHeader, "w");
-            fprintf(outputHeader, "#pragma once\n");
-            printType(outputHeader, currentTypeForComparison->SpvType);
-            fclose(outputHeader);
-        }
+        stbds_arrfree(allGeneratedTypes);
     }
-    stbds_arrfree(allGeneratedTypes);
 
     for (int32_t i = 0; i < stbds_arrlen(activeModules); i++)
     {

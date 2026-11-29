@@ -1,13 +1,9 @@
+#include "shared_types.hsh.h"
+
 struct DebugGeoVertex
 {
     float3 WorldSpacePos;
     uint Color;
-};
-
-struct DebugGeoConstants
-{
-    uint64_t DebugLineBuffer;
-    uint MaxLineVertices;
 };
 
 void debugGeo_AddLine(DebugGeoConstants constantData, float3 startWorldSpace, uint startColor, float3 endWorldSpace, uint endColor)

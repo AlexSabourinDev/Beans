@@ -121,6 +121,7 @@
     <ClInclude Include="..\..\Iceberg\Include\iceberg\ib_rendergraph.h" />
     <ClInclude Include="..\..\Iceberg\Include\iceberg\ib_util.h" />
     <ClInclude Include="..\..\Sokol\Include\sokol\sokol_app.h" />
+    <ClInclude Include="Shaders\shared_types.hsh.h" />
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="..\..\Iceberg\Shaders\ib_brdf.hsh">

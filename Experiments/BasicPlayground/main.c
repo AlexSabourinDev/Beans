@@ -63,8 +63,8 @@ static bool readWholeFile(char const* path, void** output, size_t* outputSize)
 typedef struct
 {
     uint16_t* Indices;
-    c16i3* Positions;
-    c16i2* Normals;
+    cv3i16* Positions;
+    cv2i16* Normals;
     cv2* UVs;
     uint32_t IndexCount;
     uint32_t VertexCount;
@@ -75,16 +75,16 @@ static ib_Buffer GlobalBufferMemory;
 static iba_TlsfAllocator GlobalBufferMemoryAllocator;
 
 // Quantization: https://cbloomrants.blogspot.com/2020/09/topics-in-quantization-for-games.html
-static c16i3 packPosition(cv3 pos)
+static cv3i16 packPosition(cv3 pos)
 {
     float const posFixedPointScale = exp2f(7.0f);
     // Rescale such that position is fixed point 8.7
     // As a result, 1 is 1/128 and 128 is 1
     pos = cv3_mulf(pos, posFixedPointScale);
-    return cv3_to_c16i3(pos);
+    return cv3_to_cv3i16(pos);
 }
 
-static c16i2 packNormal(cv3 normal)
+static cv2i16 packNormal(cv3 normal)
 {
     float const normalFixedPointScale = exp2f(15.0f);
     // Rescale such that normal is fixed point 1.15
@@ -92,7 +92,7 @@ static c16i2 packNormal(cv3 normal)
     ib_assert(octahedral.x >= 0.0f && octahedral.y >= 0.0f);
     ib_assert(octahedral.x <= 1.0f && octahedral.y <= 1.0f);
     octahedral = cv2_mulf(octahedral, normalFixedPointScale);
-    return cv2_to_c16i2(octahedral);
+    return cv2_to_cv2i16(octahedral);
 }
 
 static MeshDesc createSphereMesh(uint32_t latitudeSegments, uint32_t longitudeSegments, float radius)
@@ -106,8 +106,8 @@ static MeshDesc createSphereMesh(uint32_t latitudeSegments, uint32_t longitudeSe
     uint32_t vertexCount = latitudeVertexCount * longitudeVertexCount;
 
     mesh.Indices = (uint16_t*)transientAlloc(segmentIndexCount * sizeof(uint16_t), alignof(uint16_t));
-    mesh.Positions = (c16i3*)transientAlloc(vertexCount * sizeof(c16i3), alignof(c16i3));
-    mesh.Normals = (c16i2*)transientAlloc(vertexCount * sizeof(c16i2), alignof(c16i2));
+    mesh.Positions = (cv3i16*)transientAlloc(vertexCount * sizeof(cv3i16), alignof(cv3i16));
+    mesh.Normals = (cv2i16*)transientAlloc(vertexCount * sizeof(cv2i16), alignof(cv2i16));
     mesh.UVs = (cv2*)transientAlloc(vertexCount * sizeof(cv2), alignof(cv2));
     mesh.IndexCount = segmentIndexCount;
     mesh.VertexCount = vertexCount;
@@ -174,8 +174,8 @@ static MeshDesc createPlane(float width)
     uint32_t vertexCount = quadCount * 4;
 
     mesh.Indices = (uint16_t*)transientAlloc(indexCount * sizeof(uint16_t), alignof(uint16_t));
-    mesh.Positions = (c16i3*)transientAlloc(vertexCount * sizeof(c16i3), alignof(c16i3));
-    mesh.Normals = (c16i2*)transientAlloc(vertexCount * sizeof(c16i2), alignof(c16i2));
+    mesh.Positions = (cv3i16*)transientAlloc(vertexCount * sizeof(cv3i16), alignof(cv3i16));
+    mesh.Normals = (cv2i16*)transientAlloc(vertexCount * sizeof(cv2i16), alignof(cv2i16));
     mesh.UVs = (cv2*)transientAlloc(vertexCount * sizeof(cv2), alignof(cv2));
     mesh.IndexCount = indexCount;
     mesh.VertexCount = vertexCount;
@@ -221,8 +221,8 @@ static MeshDesc createBox(float width)
     uint32_t vertexCount = quadCount * 4;
 
     mesh.Indices = (uint16_t*)transientAlloc(indexCount * sizeof(uint16_t), alignof(uint16_t));
-    mesh.Positions = (c16i3*)transientAlloc(vertexCount * sizeof(c16i3), alignof(c16i3));
-    mesh.Normals = (c16i2*)transientAlloc(vertexCount * sizeof(c16i2), alignof(c16i2));
+    mesh.Positions = (cv3i16*)transientAlloc(vertexCount * sizeof(cv3i16), alignof(cv3i16));
+    mesh.Normals = (cv2i16*)transientAlloc(vertexCount * sizeof(cv2i16), alignof(cv2i16));
     mesh.UVs = (cv2*)transientAlloc(vertexCount * sizeof(cv2), alignof(cv2));
     mesh.IndexCount = indexCount;
     mesh.VertexCount = vertexCount;
@@ -296,8 +296,8 @@ static Mesh allocMesh(MeshDesc desc)
     Mesh mesh;
 
     uint32_t indexSize = sizeof(uint16_t) * desc.IndexCount;
-    uint32_t positionSize = sizeof(c16i3) * desc.VertexCount;
-    uint32_t normalSize = sizeof(c16i2) * desc.VertexCount;
+    uint32_t positionSize = sizeof(cv3i16) * desc.VertexCount;
+    uint32_t normalSize = sizeof(cv2i16) * desc.VertexCount;
     uint32_t uvSize = sizeof(cv2) * desc.VertexCount;
     uint32_t allocationSize = indexSize + positionSize + normalSize + uvSize;
     mesh.Alloc = iba_tlsfAlloc(&GlobalBufferMemoryAllocator, allocationSize, alignof(float));
@@ -563,7 +563,7 @@ static void update(void)
                           });
 
 
-        cu2 rasterTileCount =
+        cv2u rasterTileCount =
         {
             // TODO: Reference shader dimensions
             cu_div_ceil(graph->ScreenExtent.width, 8u), cu_div_ceil(graph->ScreenExtent.height, 8u)

@@ -1,12 +1,8 @@
 #include "ib_encodings.hsh"
 
-[[vk::binding(0)]] RWTexture2D<float4> Output;
+#include "shared_types.hsh.h"
 
-struct ClearColorConstants
-{
-    uint2 OutputDimensions;
-    uint Color;
-};
+[[vk::binding(0)]] RWTexture2D<float4> Output;
 [[vk::binding(1)]] ConstantBuffer<ClearColorConstants> Constants;
 
 [numthreads(8, 8, 1)]

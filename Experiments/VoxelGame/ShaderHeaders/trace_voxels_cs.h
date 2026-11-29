@@ -23,6 +23,3 @@ static ib_ShaderInputDesc const sg_TraceVoxelsCSInputs[] =
 
 const struct { uint32_t x, y, z; } sg_TraceVoxelsCSThreadGroupSize = { 8, 8, 1 };
 
-#include "debug_geo_constants.h"
-#include "transform.h"
-#include "voxel_trace_constants.h"

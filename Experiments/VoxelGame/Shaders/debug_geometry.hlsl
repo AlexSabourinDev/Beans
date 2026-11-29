@@ -1,6 +1,7 @@
 #include <ib_math.hsh>
 #include <ib_encodings.hsh>
 #include "debug_geometry.hsh"
+#include "shared_types.hsh.h"
 
 struct VertexInput
 {
@@ -13,14 +14,8 @@ struct V2F
     float4 Color : COLOR;
 };
 
-struct VertexConstants
-{
-    Transform ViewToWorld;
-    float4 ProjectionConstants;
-    uint64_t VertexBufferAddress;
-};
 
-[[vk::binding(0)]] ConstantBuffer<VertexConstants> VertexConstantData;
+[[vk::binding(0)]] ConstantBuffer<DebugGeoVertexConstants> VertexConstantData;
 
 V2F VS(VertexInput input)
 {

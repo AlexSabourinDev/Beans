@@ -117,6 +117,9 @@
     <ClInclude Include="..\..\Cranberries\Include\cranberries\cranberry_math.h">
       <Filter>cranberries</Filter>
     </ClInclude>
+    <ClInclude Include="Shaders\shared_types.hsh.h">
+      <Filter>Shaders</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Shaders\clear_color.hlsl">

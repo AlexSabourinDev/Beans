@@ -10,6 +10,7 @@
 
 #include <cranberries/cranberry_math.h>
 
+#include "Shaders/shared_types.hsh.h"
 #include "ShaderHeaders/clear_color_cs.h"
 #include "ShaderHeaders/trace_voxels_cs.h"
 #include "ShaderHeaders/debug_geometry_vs.h"
@@ -128,14 +129,14 @@ uint32_t spreadThirdBits_16(uint32_t bits)
     return bits;
 }
 
-uint32_t zCurve3D_256(cu3 indices)
+uint32_t zCurve3D_256(cv3u indices)
 {
     return spreadThirdBits_256(indices.x)
         | (spreadThirdBits_256(indices.y) << 1u)
         | (spreadThirdBits_256(indices.z) << 2u);
 }
 
-uint32_t zCurve3D_16(cu3 indices)
+uint32_t zCurve3D_16(cv3u indices)
 {
     return spreadThirdBits_16(indices.x)
         | (spreadThirdBits_16(indices.y) << 1u)
@@ -262,7 +263,7 @@ static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float 
 
                 if (voxelCenter.y <= waveHeight)
                 {
-                    cu3 brickId = { x >> vox_BrickWidthBitShift, y >> vox_BrickWidthBitShift, z >> vox_BrickWidthBitShift };
+                    cv3u brickId = { x >> vox_BrickWidthBitShift, y >> vox_BrickWidthBitShift, z >> vox_BrickWidthBitShift };
                     uint32_t brickIndex = zCurve3D_256(brickId);
                     if (!bitset_isSet(&page->AllocatedBricks, brickIndex))
                     {
@@ -272,7 +273,7 @@ static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float 
 
                     vox_Brick* brick = &BrickPool[page->BrickIndices[brickIndex]];
 
-                    cu3 localVoxelId = { x & vox_BrickWidthBitMask, y & vox_BrickWidthBitMask, z & vox_BrickWidthBitMask };
+                    cv3u localVoxelId = { x & vox_BrickWidthBitMask, y & vox_BrickWidthBitMask, z & vox_BrickWidthBitMask };
                     uint32_t localVoxelIndex = zCurve3D_16(localVoxelId);
                     *brick = *brick | (1ull << localVoxelIndex);
                 }
@@ -400,7 +401,7 @@ static void init(void)
     }
 
     vox_init();
-    vox_sinWaveHeightField(&TempPage, 0.25f, 0.75f, 1.5f, 4.0f);
+    vox_sinWaveHeightField(&TempPage, 0.25f, 0.25f, 1.5f, 4.0f);
 }
 
 static void kill(void)
@@ -466,12 +467,12 @@ static void renderScene(SceneFrameData scene)
         {
             ibr_Resource clearColorConstants = ibr_allocTransientBufferResource(graph,
                                                                                 commands,
-                                                                                &(sg_ClearColorConstants)
+                                                                                &(ClearColorConstants)
                                                                                 {
                                                                                     .OutputDimensions = { graph->ScreenExtent.width, graph->ScreenExtent.height },
-                                                                                    .Color = cv4_to_c32u((cv4) { 1.0f, 1.0f, 0.0f, 1.0f })
+                                                                                    .Color = cv4_to_cu32((cv4) { 1.0f, 1.0f, 0.0f, 1.0f })
                                                                                 },
-                                                                                sizeof(sg_ClearColorConstants), ibr_TransientBufferFlag_UniformBufferBit | ibr_TransientBufferFlag_Device, "ClearColor Constants");
+                                                                                sizeof(ClearColorConstants), ibr_TransientBufferFlag_UniformBufferBit | ibr_TransientBufferFlag_Device, "ClearColor Constants");
 
             ibr_beginComputePass(graph, commands, (ibr_BeginComputePassDesc)
                                  {
@@ -505,15 +506,15 @@ static void renderScene(SceneFrameData scene)
             float aspectRatio = (float)graph->ScreenExtent.width / (float)graph->ScreenExtent.height;
             cv4 projectionTerms = perspective_projection_terms(scene.Camera.FOV, scene.Camera.NearPlane, scene.Camera.FarPlane, aspectRatio);
 
-            sg_VoxelTraceConstants constants;
-            cq_store(constants.ViewToWorld.Rotation, scene.Camera.Transform.Rotation);
-            cv3_store(constants.ViewToWorld.Position, scene.Camera.Transform.Position);
+            VoxelTraceConstants constants;
+            constants.ViewToWorld.Rotation = scene.Camera.Transform.Rotation;
+            constants.ViewToWorld.Position = scene.Camera.Transform.Position;
             constants.ViewToWorld.Scale = scene.Camera.Transform.Scale;
 
             cv4 invProjectionTerms = (cv4) { 1.0f / projectionTerms.x, -1.0f / projectionTerms.y, projectionTerms.z, projectionTerms.w };
-            cv4_store(constants.InvProjection, invProjectionTerms);
-            constants.InvOutputDimensions[0] = 1.0f / (float)graph->ScreenExtent.width;
-            constants.InvOutputDimensions[1] = 1.0f / (float)graph->ScreenExtent.height;
+            constants.InvProjection = invProjectionTerms;
+            constants.InvOutputDimensions.x = 1.0f / (float)graph->ScreenExtent.width;
+            constants.InvOutputDimensions.y = 1.0f / (float)graph->ScreenExtent.height;
             ibr_Resource traceVoxelsConstants = ibr_allocTransientBufferResource(graph,
                                                                                 commands,
                                                                                 &constants,

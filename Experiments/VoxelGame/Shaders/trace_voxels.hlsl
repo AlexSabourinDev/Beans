@@ -1,15 +1,7 @@
 #include <ib_math.hsh>
 #include <ib_encodings.hsh>
 #include "debug_geometry.hsh"
-
-struct VoxelTraceConstants
-{
-    Transform ViewToWorld;
-    float4 InvProjection;
-    float2 InvOutputDimensions;
-
-    DebugGeoConstants DebugGeoConstants;
-};
+#include "shared_types.hsh.h"
 
 // https://www.researchgate.net/publication/233899848_Efficient_implementation_of_the_3D-DDA_ray_traversal_algorithm_on_GPU_and_its_application_in_radiation_dose_calculation
 float dda(float3 rayDir, float3 invRayDir, inout float3 voxel, inout float3 rayTracking)
