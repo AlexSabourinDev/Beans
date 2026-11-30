@@ -264,12 +264,14 @@ cran_forceinline cfl cfl_lt(cfl l, cfl r);
 // V2 API
 cran_forceinline cv2 cv2_mulf(cv2 l, float r);
 cran_forceinline cv2 cv2_add(cv2 l, cv2 r);
+cran_forceinline cv2 cv2_sub(cv2 l, cv2 r);
 cran_forceinline cv2 cv2_rcp(cv2 v);
 cran_forceinline cv2 cv2_madf(cv2 v, float m, float a);
 cran_forceinline cv2h cv2_f32_to_f16(cv2 f32);
 cran_forceinline cv2 cv2_f16_to_f32(cv2h f16);
 cran_forceinline cv2 cv2_min(cv2 l, cv2 r);
 cran_forceinline cv2 cv2_max(cv2 l, cv2 r);
+cran_forceinline float cv2_length(cv2 v);
 
 cran_forceinline cv2 cv2u_to_cv2(cv2u v);
 
@@ -709,6 +711,11 @@ cran_forceinline cv2 cv2_add(cv2 l, cv2 r)
 	return (cv2) {.x = l.x + r.x, .y = l.y + r.y};
 }
 
+cran_forceinline cv2 cv2_sub(cv2 l, cv2 r)
+{
+	return (cv2) {.x = l.x - r.x, .y = l.y - r.y};
+}
+
 cran_forceinline cv2 cv2_rcp(cv2 v)
 {
 	return (cv2) { cf_rcp(v.x), cf_rcp(v.y) };
@@ -731,6 +738,11 @@ cran_forceinline cv2 cv2_min(cv2 l, cv2 r)
 cran_forceinline cv2 cv2_max(cv2 l, cv2 r)
 {
     return (cv2) { fmaxf(l.x, r.x), fmaxf(l.y, r.y) };
+}
+
+cran_forceinline float cv2_length(cv2 v)
+{
+    return sqrtf(v.x * v.x + v.y * v.y);
 }
 
 cran_forceinline cv2h cv2_f32_to_f16(cv2 f32)
@@ -1270,7 +1282,7 @@ cran_forceinline cm4 cm4_mul(cm4 l, cm4 r)
 
 cran_forceinline cv4 perspective_projection_terms(float fov, float nearPlane, float farPlane, float aspectRatio)
 {
-    return (cv4) { 1.0f / (fov * aspectRatio), 1.0f / fov, farPlane / (farPlane - nearPlane), -nearPlane * farPlane / (farPlane - nearPlane) };
+    return (cv4) { 1.0f / (fov * aspectRatio), -1.0f / fov, farPlane / (farPlane - nearPlane), -nearPlane * farPlane / (farPlane - nearPlane) };
 }
 
 cran_forceinline cm4 cm4_perspective_projection(float fov, float nearPlane, float farPlane, float aspectRatio)

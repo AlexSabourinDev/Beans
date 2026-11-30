@@ -131,8 +131,8 @@ float3 invProjection(float4 invProjectionConstants, float3 uvw)
     // projectionConstants.w / (w - projectionConstants.z) = z
     float3 pos;
     pos.z = invProjectionConstants.w / (uvw.z - invProjectionConstants.z);
-    pos.x = (uvw.x * pos.z) * invProjectionConstants.x;
-    pos.y = (uvw.y * pos.z) * invProjectionConstants.y;
+    pos.x = (uvw.x * invProjectionConstants.x * pos.z);
+    pos.y = (uvw.y * invProjectionConstants.y * pos.z);
 
     return pos;
 }

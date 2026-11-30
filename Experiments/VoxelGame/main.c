@@ -261,7 +261,7 @@ static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float 
                     ((float)z + 0.5f) * voxelWorldWidth,
                 };
 
-                float waveHeight = sinf(voxelCenter.x * sinFrequency) * sinAmplitude + heightBase;
+                float waveHeight = cosf(cv2_length(cv2_sub((cv2) { voxelCenter.x, voxelCenter.z }, (cv2){32.0f, 32.0f })) * sinFrequency) * sinAmplitude + heightBase;
 
                 if (voxelCenter.y <= waveHeight)
                 {
@@ -414,7 +414,7 @@ static void loadShaders(void)
                             });
 }
 
-static uint32_t const MaxDebugGeoVertices = 1024;
+static uint32_t const MaxDebugGeoVertices = 4096;
 static iba_GpuAllocation DebugGeoVertices;
 static bool FreezeDebugGeo = false;
 
@@ -621,7 +621,7 @@ static void renderScene(SceneFrameData scene)
             constants.ViewToWorld.Position = scene.Camera.Transform.Position;
             constants.ViewToWorld.Scale = scene.Camera.Transform.Scale;
 
-            cv4 invProjectionTerms = (cv4) { 1.0f / projectionTerms.x, -1.0f / projectionTerms.y, projectionTerms.z, projectionTerms.w };
+            cv4 invProjectionTerms = (cv4) { 1.0f / projectionTerms.x, 1.0f / projectionTerms.y, projectionTerms.z, projectionTerms.w };
             constants.InvProjection = invProjectionTerms;
             constants.InvOutputDimensions.x = 1.0f / (float)graph->ScreenExtent.width;
             constants.InvOutputDimensions.y = 1.0f / (float)graph->ScreenExtent.height;
@@ -802,34 +802,113 @@ static void renderScene(SceneFrameData scene)
     }
 }
 
-const Transform SceneCameraTransform =
+static Transform SceneCameraTransform =
 {
     .Position = { 32.0f, 8.0f, 16.0f },
     .Rotation = { 0.0f, 0.0f, 0.0f, 1.0f },
     .Scale = 1.0f,
 };
 
+typedef struct
+{
+    cq Rotation;
+    cv3 Direction;
+    float Speed;
+} FlyCameraController;
+
+static FlyCameraController FlyCam = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, 1.0f };
+static bool MouseDown = false;
+void flyCameraControllerInput(FlyCameraController* controller, sapp_event const* event)
+{
+    switch (event->type)
+    {
+        case SAPP_EVENTTYPE_MOUSE_MOVE:
+        {
+            if (MouseDown)
+            {
+                float panSpeed = 180.0f * 0.5f;
+                float const rotationSpeed = panSpeed * cran_deg_to_rad;
+                cv2 mouseDelta = (cv2) { -event->mouse_dx / (float)event->window_width, -event->mouse_dy / (float)event->window_height };
+                mouseDelta = cv2_mulf(mouseDelta, 2.0f);
+                cq rotation = cq_mul(cq_axis_angle((cv3) { 0.0f, 1.0f, 0.0f }, -mouseDelta.x * rotationSpeed), controller->Rotation);
+                controller->Rotation = cq_mul(rotation, cq_axis_angle((cv3) { 1.0f, 0.0f, 0.0f }, -mouseDelta.y * rotationSpeed));
+            }
+        }
+        break;
+        case SAPP_EVENTTYPE_KEY_UP:
+        {
+            if (event->key_code == SAPP_KEYCODE_W || event->key_code == SAPP_KEYCODE_S)
+            {
+                controller->Direction.z = 0.0f;
+            }
+
+            if (event->key_code == SAPP_KEYCODE_A || event->key_code == SAPP_KEYCODE_D)
+            {
+                controller->Direction.x = 0.0f;
+            }
+        }
+        break;
+        case SAPP_EVENTTYPE_KEY_DOWN:
+        {
+            if (event->key_code == SAPP_KEYCODE_W)
+            {
+                controller->Direction.z = 1.0f;
+            }
+
+            if (event->key_code == SAPP_KEYCODE_S)
+            {
+                controller->Direction.z = -1.0f;
+            }
+
+            if (event->key_code == SAPP_KEYCODE_A)
+            {
+                controller->Direction.x = -1.0f;
+            }
+
+            if (event->key_code == SAPP_KEYCODE_D)
+            {
+                controller->Direction.x = 1.0f;
+            }
+        }
+        break;
+    }
+}
+
+void flyCameraControllerTick(FlyCameraController* controller, float deltaTime)
+{
+    SceneCameraTransform.Rotation = controller->Rotation;
+
+    float const speed = controller->Speed;
+    cv3 const step = cv3_mul(cv3_normalize(controller->Direction), (cv3) { speed * deltaTime, speed * deltaTime, speed * deltaTime });
+    cv3 const translation = cq_rotate(SceneCameraTransform.Rotation, step);
+    SceneCameraTransform.Position = cv3_add(translation, SceneCameraTransform.Position);
+}
+
 static bool Pause = false;
 static float CurrentTime = 0.0f;
 static void update(void)
 {
+    static uint64_t lastLapTime = 0u;
+    uint64_t lapTime = stm_laptime(&lastLapTime);
     if (!Pause)
     {
         CurrentTime = (float)stm_sec(stm_now());
     }
+
+    float deltaTime = (float)stm_sec(lapTime);
+    flyCameraControllerTick(&FlyCam, deltaTime);
 
     SceneFrameData sceneFrameData = (SceneFrameData){0};
     sceneFrameData.Camera.FOV = tanf(1.22173f * 0.5f);
     sceneFrameData.Camera.NearPlane = 0.1f;
     sceneFrameData.Camera.FarPlane = 1000.0f;
     sceneFrameData.Camera.Transform = SceneCameraTransform;
-    sceneFrameData.Camera.Transform.Rotation = cq_axis_angle((cv3) { 0.0f, 1.0f, 0.0f }, CurrentTime * 0.5f);
     renderScene(sceneFrameData);
 }
 
 static void events(sapp_event const* event)
 {
-    static bool mouseDown = false;
+    flyCameraControllerInput(&FlyCam, event);
     if (event->type == SAPP_EVENTTYPE_RESIZED)
     {
         ib_rebuildSurface(&Core, &Surface);
@@ -860,16 +939,18 @@ static void events(sapp_event const* event)
     }
     else if (event->type == SAPP_EVENTTYPE_MOUSE_DOWN)
     {
-        mouseDown = true;
+        CursorPos.x = (uint32_t)event->mouse_x;
+        CursorPos.y = (int32_t)event->mouse_y;
+        MouseDown = true;
     }
     else if (event->type == SAPP_EVENTTYPE_MOUSE_UP)
     {
-        mouseDown = false;
+        MouseDown = false;
     }
-    if (event->type == SAPP_EVENTTYPE_MOUSE_MOVE && mouseDown)
+    if (event->type == SAPP_EVENTTYPE_MOUSE_MOVE && MouseDown)
     {
         CursorPos.x = (uint32_t)event->mouse_x;
-        CursorPos.y = event->window_height - (int32_t)event->mouse_y;
+        CursorPos.y = (int32_t)event->mouse_y;
     }
 }
 

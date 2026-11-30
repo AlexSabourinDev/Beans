@@ -29,3 +29,21 @@ void debugGeo_AddLine(DebugGeoConstants constantData, float3 startWorldSpace, ui
     endVertex.Color = endColor;
     vk::RawBufferStore(constantData.DebugLineBuffer + sizeof(IndirectDrawData) + (writeOffset + 1) * sizeof(DebugGeoVertex), endVertex);
 }
+
+void debugGeo_AddAABB(DebugGeoConstants constantData, float3 minExtents, float3 maxExtents, uint color)
+{
+    debugGeo_AddLine(constantData, float3(minExtents.x, minExtents.y, minExtents.z), color, float3(maxExtents.x, minExtents.y, minExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, minExtents.y, minExtents.z), color, float3(maxExtents.x, maxExtents.y, minExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, maxExtents.y, minExtents.z), color, float3(minExtents.x, maxExtents.y, minExtents.z), color);
+    debugGeo_AddLine(constantData, float3(minExtents.x, maxExtents.y, minExtents.z), color, float3(minExtents.x, minExtents.y, minExtents.z), color);
+
+    debugGeo_AddLine(constantData, float3(minExtents.x, minExtents.y, maxExtents.z), color, float3(maxExtents.x, minExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, minExtents.y, maxExtents.z), color, float3(maxExtents.x, maxExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, maxExtents.y, maxExtents.z), color, float3(minExtents.x, maxExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(minExtents.x, maxExtents.y, maxExtents.z), color, float3(minExtents.x, minExtents.y, maxExtents.z), color);
+
+    debugGeo_AddLine(constantData, float3(minExtents.x, minExtents.y, minExtents.z), color, float3(minExtents.x, minExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, minExtents.y, minExtents.z), color, float3(maxExtents.x, minExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(maxExtents.x, maxExtents.y, minExtents.z), color, float3(maxExtents.x, maxExtents.y, maxExtents.z), color);
+    debugGeo_AddLine(constantData, float3(minExtents.x, maxExtents.y, minExtents.z), color, float3(minExtents.x, maxExtents.y, maxExtents.z), color);
+}

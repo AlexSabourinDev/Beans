@@ -40,19 +40,13 @@ struct TraceHit
     float HitT;
 };
 
-struct BrickCheck
+bool isBrickValid(uint3 brickId, uint pageOffset)
 {
-    bool isValid(uint3 brickId)
-    {
-        uint brickIndex = packZCurve3D_256(brickId);
-        uint arrIndex = (brickIndex >> 5u) + PageOffset;
-        uint bitIndex = brickIndex & 31u;
-        return (VoxelPageBitmasks[arrIndex] & (1u << bitIndex)) != 0;
-    }
-
-    uint PageOffset;
-};
-
+    uint brickIndex = packZCurve3D_256(brickId);
+    uint arrIndex = (brickIndex >> 5u) + pageOffset;
+    uint bitIndex = brickIndex & 31u;
+    return (VoxelPageBitmasks[arrIndex] & (1u << bitIndex)) != 0;
+}
 
 struct VoxelCheck
 {
@@ -104,10 +98,9 @@ TraceHit traceVolume(inout DDAState state,
     TraceHit hit = (TraceHit)0;
     hit.HitT = -1.0f;
 
+    float rayT = 0.0f;
     while (true)
     {
-        float rayT = dda(viewDir, 1.0f / viewDir, state.VoxelID, state.RayTracking);
-
         bool3 traceBoundary = select(viewDir > 0.0f, state.VoxelID >= volumeWidth, state.VoxelID < 0.0f);
         if (any(traceBoundary))
         {
@@ -126,6 +119,8 @@ TraceHit traceVolume(inout DDAState state,
                 break;
             }
         }
+
+        rayT = dda(viewDir, 1.0f / viewDir, state.VoxelID, state.RayTracking);
     }
 
     return hit;
@@ -140,56 +135,73 @@ void CS(uint2 dispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
-    // TODO: Why does setting depth to anything less than 1 break our inverse projection?
     float3 farPosView = invProjection(Constants.InvProjection, float3(mad(uv, 2.0f, -1.0f), 1.0f));
-    float3 farPosWorld = transformPoint(Constants.ViewToWorld, farPosView);
-    float3 viewDir = normalize(farPosWorld);
+    float3 viewDir = quatRotate(Constants.ViewToWorld.Rotation, normalize(farPosView));
 
     float3 rayOrigin = Constants.ViewToWorld.Position;
-
-    if (all(dispatchThreadID == Constants.Debug.CursorPos))
-    {
-        debugGeo_AddLine(Constants.Debug.DebugGeo, rayOrigin + viewDir * 2.0f, 0xFFFFFFFF,  rayOrigin + viewDir * 2.0f + float3(1.0f, 0.0f, 0.0f), 0xFFFFFFFF);
-        printf("%v3f", farPosView);
-    }
 
     // TODO: Change 64 to page width
     // TODO: Add max step count?
     float brickWidth = 1.0f;
-    BrickCheck brickCheck;
-    brickCheck.PageOffset = 0u; // temp
 
     float3 pageOrigin = 0.0f;
     DDAState pageDDA = initDDA(rayOrigin, viewDir, brickWidth, 64.0f, pageOrigin);
+    float pageRayT = 0.0f;
 
-    TraceHit brickHit = (TraceHit)0;
     while(true)
     {
-        brickHit = traceVolume(pageDDA, viewDir, brickWidth, 64.0f, brickCheck);
-        if (brickHit.HitT <= 0.0f)
+        // Advance ray
+        bool isBrickHit = false;
         {
-            break;
-        }
-        else
-        {
-            // rayOrigin = rayOrigin + brickHit.HitT * viewDir;
+            bool3 traceBoundary = select(viewDir > 0.0f, pageDDA.VoxelID >= 64.0f, pageDDA.VoxelID < 0.0f);
+            if (any(traceBoundary))
+            {
+                break;
+            }
 
-            uint pageBrickIndex = packZCurve3D_256((uint3)brickHit.ID);
+            if (all(pageDDA.VoxelID >= 0.0f) && all(pageDDA.VoxelID < 64.0f))
+            {
+                uint3 intVoxelId = (uint3)pageDDA.VoxelID;
+                bool hitVoxel = isBrickValid(intVoxelId, 0u); // temp
+                if (hitVoxel)
+                {
+                    isBrickHit = true;
+                }
+            }
+        }
+
+        if (all(dispatchThreadID == Constants.Debug.CursorPos))
+        {
+            float3 brickOrigin = pageDDA.VoxelID * brickWidth;
+            uint color = isBrickHit ? 0xFFFFFFFF : 0x1F0000FF;
+            debugGeo_AddAABB(Constants.Debug.DebugGeo, brickOrigin, brickOrigin + float3(1.0f, 1.0f, 1.0f) * brickWidth, color);
+        }
+
+        if (isBrickHit)
+        {
+            float rescaledRayT = (pageRayT * brickWidth);
+            float3 voxelRayOrigin = rayOrigin + rescaledRayT * viewDir;
+            uint pageBrickIndex = packZCurve3D_256((uint3)pageDDA.VoxelID);
             uint brickIndex = VoxelPageBricks[pageBrickIndex];
 
             float voxelWidth = brickWidth / 4.0f;
-            float3 brickOrigin = brickHit.ID * brickWidth;
+            float3 brickOrigin = pageDDA.VoxelID * brickWidth;
+
+            if (all(dispatchThreadID == Constants.Debug.CursorPos))
+            {
+                debugGeo_AddLine(Constants.Debug.DebugGeo, rayOrigin, 0xFFFFFFFF,  rayOrigin + rescaledRayT * viewDir, 0xFFFFFFFF);
+            }
 
             VoxelCheck voxelCheck;
             voxelCheck.BrickOffset = brickIndex * 2u; // account for 64 bits
 
-            DDAState brickDDA = initDDA(rayOrigin, viewDir, voxelWidth, 4.0f, brickOrigin);
+            DDAState brickDDA = initDDA(voxelRayOrigin, viewDir, voxelWidth, 4.0f, brickOrigin);
             TraceHit voxelHit = traceVolume(brickDDA, viewDir, voxelWidth, 4.0f, voxelCheck);
             if (voxelHit.HitT >= 0.0f)
             {
                 float3 voxelOrigin = (voxelHit.ID + 0.5f) * voxelWidth + brickOrigin;
 
-                float3 hitPos = rayOrigin + voxelHit.HitT * viewDir;
+                float3 hitPos = voxelRayOrigin + voxelHit.HitT * viewDir;
                 float3 voxelToHit = hitPos - voxelOrigin;
 
                 float maxComponent = max(abs(voxelToHit.x), max(abs(voxelToHit.y), abs(voxelToHit.z)));
@@ -211,6 +223,8 @@ void CS(uint2 dispatchThreadID : SV_DispatchThreadID)
                 return;
             }
         }
+
+        pageRayT = dda(viewDir, 1.0f / viewDir, pageDDA.VoxelID, pageDDA.RayTracking);
     }
 
     Output[dispatchThreadID] = float4(viewDir, 1.0f);
