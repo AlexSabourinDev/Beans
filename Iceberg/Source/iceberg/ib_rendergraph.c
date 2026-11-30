@@ -77,14 +77,17 @@ typedef struct
 	ibr_ResourceStateRange States;
 	VkImageMemoryBarrier2** OutImageBarriers;
 	uint32_t* OutImageBarrierCount;
-	VkBufferMemoryBarrier2** OutMemoryBarriers;
-	uint32_t* OutMemoryBarrierCount;
+	VkBufferMemoryBarrier2** OutBufferMemoryBarriers;
+	uint32_t* OutBufferMemoryBarrierCount;
+    VkMemoryBarrier2** OutMemoryBarriers;
+    uint32_t* OutMemoryBarrierCount;
 } CreatePipelineBarriersDesc;
 
 static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarriersDesc desc)
 {
 	uint32_t imageBarrierCount = 0;
-	uint32_t memoryBarrierCount = 0;
+	uint32_t bufferMemoryBarrierCount = 0;
+    uint32_t globalMemoryBarrierCount = 0;
 
 	ibr_ResourceState* stateBegin = ib_srangeBegin(desc.States);
 	ibr_ResourceState* stateEnd = ib_srangeEnd(desc.States);
@@ -105,7 +108,11 @@ static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarrier
 			}
 			else if (iter->Resource->Type == ibr_ResourceType_Buffer)
 			{
-				memoryBarrierCount++;
+				bufferMemoryBarrierCount++;
+			}
+            else if (iter->Resource->Type == ibr_ResourceType_GpuMemory)
+			{
+				globalMemoryBarrierCount++;
 			}
 		}
 
@@ -127,19 +134,31 @@ static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarrier
 		ib_assert(imageBarrierCount <= *desc.OutImageBarrierCount);
 	}
 
-	VkBufferMemoryBarrier2* memoryBarriers = *desc.OutMemoryBarriers;
-	if (memoryBarriers == NULL)
+	VkBufferMemoryBarrier2* bufferMemoryBarriers = *desc.OutBufferMemoryBarriers;
+	if (bufferMemoryBarriers == NULL)
 	{
-		memoryBarriers = (VkBufferMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkBufferMemoryBarrier2) * memoryBarrierCount, alignof(VkBufferMemoryBarrier2));
+		bufferMemoryBarriers = (VkBufferMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkBufferMemoryBarrier2) * bufferMemoryBarrierCount, alignof(VkBufferMemoryBarrier2));
 	}
 	else
 	{
 		// API must have set OutImageBarrierCount if passing a preallocated array.
-		ib_assert(memoryBarrierCount <= *desc.OutMemoryBarrierCount);
+		ib_assert(bufferMemoryBarrierCount <= *desc.OutBufferMemoryBarrierCount);
+	}
+
+    VkMemoryBarrier2* globalMemoryBarriers = *desc.OutMemoryBarriers;
+	if (globalMemoryBarriers == NULL)
+	{
+		globalMemoryBarriers = (VkMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkMemoryBarrier2) * bufferMemoryBarrierCount, alignof(VkMemoryBarrier2));
+	}
+	else
+	{
+		// API must have set OutImageBarrierCount if passing a preallocated array.
+		ib_assert(globalMemoryBarrierCount <= *desc.OutMemoryBarrierCount);
 	}
 
 	uint32_t imageBarrierWrite = 0;
-	uint32_t memoryBarrierWrite = 0;
+	uint32_t bufferMemoryBarrierWrite = 0;
+    uint32_t memoryBarrierWrite = 0;
 	for (ibr_ResourceState *iter = stateBegin; iter != stateEnd; iter++)
 	{
 		if (iter->Resource == NULL)
@@ -178,10 +197,10 @@ static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarrier
 		}
 		else if (state.Resource->Type == ibr_ResourceType_Buffer)
 		{
-			ib_assert(memoryBarrierWrite < memoryBarrierCount);
-			if (memoryBarrierWrite < memoryBarrierCount)
+			ib_assert(bufferMemoryBarrierWrite < bufferMemoryBarrierCount);
+			if (bufferMemoryBarrierWrite < bufferMemoryBarrierCount)
 			{
-				memoryBarriers[memoryBarrierWrite] = (VkBufferMemoryBarrier2)
+				bufferMemoryBarriers[bufferMemoryBarrierWrite] = (VkBufferMemoryBarrier2)
 				{
 					.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
 					.buffer = state.Resource->Buffer->VulkanBuffer,
@@ -195,9 +214,29 @@ static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarrier
 				// ASSUMPTION: Assume that what where we acquire is where we release for now.
 				state.Resource->LastReleaseAccessMask = state.ReleaseAccessMask;
 				state.Resource->LastReleaseStageMask = releaseStageMask;
-				memoryBarrierWrite++;
+				bufferMemoryBarrierWrite++;
 			}
 		}
+        else if (state.Resource->Type == ibr_ResourceType_GpuMemory)
+        {
+            ib_assert(memoryBarrierWrite < globalMemoryBarrierCount);
+			if (memoryBarrierWrite < globalMemoryBarrierCount)
+			{
+				globalMemoryBarriers[memoryBarrierWrite] = (VkMemoryBarrier2)
+				{
+					.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+					.srcStageMask = state.Resource->LastReleaseStageMask,
+					.dstStageMask = acquireStageMask,
+					.srcAccessMask = state.Resource->LastReleaseAccessMask,
+					.dstAccessMask = state.AcquireAccessMask,
+				};
+
+				// ASSUMPTION: Assume that what where we acquire is where we release for now.
+				state.Resource->LastReleaseAccessMask = state.ReleaseAccessMask;
+				state.Resource->LastReleaseStageMask = releaseStageMask;
+				memoryBarrierWrite++;
+			}
+        }
 		else
 		{
 			ib_assert(false);
@@ -205,8 +244,10 @@ static void createPipelineBarriers(ibr_RenderGraph* graph, CreatePipelineBarrier
 	}
 	*desc.OutImageBarriers = imageBarriers;
 	*desc.OutImageBarrierCount = imageBarrierCount;
-	*desc.OutMemoryBarriers = memoryBarriers;
-	*desc.OutMemoryBarrierCount = memoryBarrierCount;
+	*desc.OutBufferMemoryBarriers = bufferMemoryBarriers;
+	*desc.OutBufferMemoryBarrierCount = bufferMemoryBarrierCount;
+    *desc.OutMemoryBarriers = globalMemoryBarriers;
+	*desc.OutMemoryBarrierCount = globalMemoryBarrierCount;
 }
 
 typedef struct StackGpuMemoryPage
@@ -244,6 +285,16 @@ static iba_PageHeader* allocGpuMemoryPage(void* userData, size_t pageSize)
                                    });
 
     ib_vkCheck(vkBindBufferMemory(logicalDevice, page->Buffer, page->PageAlloc.Memory, page->PageAlloc.Offset));
+
+     VkDebugUtilsObjectNameInfoEXT bufferDebugNameInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+        .objectType = VK_OBJECT_TYPE_BUFFER,
+        .objectHandle = (uint64_t)(page->Buffer),
+        .pObjectName = "Transient GPU Memory"
+    };
+
+    ib_vkCheck(vkSetDebugUtilsObjectNameEXT(logicalDevice, &bufferDebugNameInfo));
+
 
     return &page->Header;
 }
@@ -535,6 +586,7 @@ ibr_TransientGpuMemory ibr_allocTransientGpuMemory(ibr_RenderGraph* graph, size_
     return (ibr_TransientGpuMemory)
     {
         .CpuMemory = (uint8_t*)gpuPage->PageAlloc.CPUMemory + allocation.Offset,
+        .GpuMemory = gpuPage->PageAlloc.GPUMemory + allocation.Offset,
         .Buffer = gpuPage->Buffer,
         .BufferOffset = allocation.Offset
     };
@@ -613,6 +665,12 @@ void ibr_allocPassResources(ibr_RenderGraph* graph, VkCommandBuffer commands, ib
                 outResource->Buffer = resourceDesc.Buffer;
             }
         }
+        else if (resourceDesc.Type == ibr_ResourceType_GpuMemory)
+        {
+            // Transient Gpu memory resource not currently supported.
+            ib_assert((resourceDesc.Flags & ibr_ResourceFlag_Transient) == 0);
+            outResource->GpuMemory = resourceDesc.GpuMemory;
+        }
     }
 }
 
@@ -623,6 +681,15 @@ ibr_ResourceDesc ibr_textureResourceDesc(ib_Texture* texture, VkImageLayout layo
         .Type = ibr_ResourceType_Texture,
         .Texture = texture,
         .TextureLayout = layout
+    };
+}
+
+ibr_ResourceDesc ibr_gpuMemoryResourceDesc(VkDeviceAddress gpuMemory)
+{
+    return (ibr_ResourceDesc)
+    {
+        .Type = ibr_ResourceType_GpuMemory,
+        .GpuMemory = gpuMemory
     };
 }
 
@@ -728,12 +795,14 @@ void ibr_writeResources(ibr_RenderGraph* graph, VkCommandBuffer commands, ibr_Wr
     {
         if (iter->Resource->Type == ibr_ResourceType_Texture)
         {
-            resourceTransitions[resourceTransitionCount++] = ibr_textureState(iter->Resource, ibr_TextureState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
+            resourceTransitions[resourceTransitionCount++] = ibr_textureState(iter->Resource, ibr_ResourceState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
         }
         else if (iter->Resource->Type == ibr_ResourceType_Buffer)
         {
-            resourceTransitions[resourceTransitionCount++] = ibr_bufferState(iter->Resource, ibr_BufferState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
+            resourceTransitions[resourceTransitionCount++] = ibr_bufferState(iter->Resource, ibr_ResourceState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
         }
+        // Not currently supported. Requires a shader :p
+        ib_assert(iter->Resource->Type != ibr_ResourceType_GpuMemory);
     }
 
     ibr_barriers(graph, commands, (ibr_BarriersDesc)
@@ -877,6 +946,8 @@ ib_ShaderInput ibr_resourcesToShaderInput(ibr_RenderGraph* graph, ibr_ResourceTo
 			{
 				inputWrite.BufferInput = (ib_ShaderInputWriteBuffer) { resource->Buffer };
 			}
+			// Gpu memory is not needed as a shader input. It should be set as part of a constant buffer.
+			ib_assert(resource->Type != ibr_ResourceType_GpuMemory);
 
 			writes[writeCount++] = inputWrite;
 		}
@@ -1015,17 +1086,22 @@ void ibr_beginGraphicsPass(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_Begi
 
 		// Transition for write
 		VkImageMemoryBarrier2* imageMemoryBarriers = (VkImageMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkImageMemoryBarrier2) * totalResourceCount, alignof(VkImageMemoryBarrier2));
-		VkBufferMemoryBarrier2* memoryBarriers = (VkBufferMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkBufferMemoryBarrier2) * totalResourceCount, alignof(VkBufferMemoryBarrier2));
+		VkBufferMemoryBarrier2* bufferMemoryBarriers = (VkBufferMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkBufferMemoryBarrier2) * totalResourceCount, alignof(VkBufferMemoryBarrier2));
+		VkMemoryBarrier2* memoryBarriers = (VkMemoryBarrier2*)ibr_allocTransientMemory(graph, sizeof(VkMemoryBarrier2) * totalResourceCount, alignof(VkMemoryBarrier2));
 
 		uint32_t imageBarrierCount = totalResourceCount;
-		uint32_t memoryBarrierCount = totalResourceCount;
+		uint32_t bufferMemoryBarrierCount = totalResourceCount;
+        uint32_t memoryBarrierCount = totalResourceCount;
+
 		createPipelineBarriers(graph, (CreatePipelineBarriersDesc)
 							{
 								desc.OtherResourceStates,
 								&imageMemoryBarriers,
 								&imageBarrierCount,
-								&memoryBarriers,
-								&memoryBarrierCount
+								&bufferMemoryBarriers,
+								&bufferMemoryBarrierCount,
+                                &memoryBarriers, 
+                                &memoryBarrierCount,
 							});
 
 		for (ibr_RenderTargetState* iter = ib_srangeBegin(desc.RenderTargets),
@@ -1086,8 +1162,10 @@ void ibr_beginGraphicsPass(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_Begi
 								.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
 								.imageMemoryBarrierCount = imageBarrierCount,
 								.pImageMemoryBarriers = imageMemoryBarriers,
-								.bufferMemoryBarrierCount = memoryBarrierCount,
-								.pBufferMemoryBarriers = memoryBarriers
+								.bufferMemoryBarrierCount = bufferMemoryBarrierCount,
+								.pBufferMemoryBarriers = bufferMemoryBarriers,
+                                .pMemoryBarriers = memoryBarriers,
+                                .memoryBarrierCount = memoryBarrierCount
 							});
 	}
 
@@ -1173,18 +1251,22 @@ void ibr_endGraphicsPass(ibr_RenderGraph* graph, VkCommandBuffer cmd)
 void ibr_barriers(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_BarriersDesc desc)
 {
 	VkImageMemoryBarrier2* imageMemoryBarriers = NULL;
-	VkBufferMemoryBarrier2* memoryBarriers = NULL;
+	VkBufferMemoryBarrier2* bufferMemoryBarriers = NULL;
+    VkMemoryBarrier2* memoryBarriers = NULL;
 
 	uint32_t imageBarrierCount = 0;
-	uint32_t memoryBarrierCount = 0;
+	uint32_t bufferMemoryBarrierCount = 0;
+    uint32_t memoryBarrierCount = 0;
 	createPipelineBarriers(graph,
 						(CreatePipelineBarriersDesc)
 						{
 							desc.ResourceStates,
 							&imageMemoryBarriers,
 							&imageBarrierCount,
-							&memoryBarriers,
-							&memoryBarrierCount
+							&bufferMemoryBarriers,
+							&bufferMemoryBarrierCount,
+                            &memoryBarriers,
+                            &memoryBarrierCount
 						});
 
 	vkCmdPipelineBarrier2(cmd, &(VkDependencyInfo)
@@ -1192,8 +1274,10 @@ void ibr_barriers(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_BarriersDesc 
 							.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
 							.imageMemoryBarrierCount = imageBarrierCount,
 							.pImageMemoryBarriers = imageMemoryBarriers,
-							.bufferMemoryBarrierCount = memoryBarrierCount,
-							.pBufferMemoryBarriers = memoryBarriers
+							.bufferMemoryBarrierCount = bufferMemoryBarrierCount,
+							.pBufferMemoryBarriers = bufferMemoryBarriers,
+                            .memoryBarrierCount = memoryBarrierCount,
+                            .pMemoryBarriers = memoryBarriers
 						});
 }
 
@@ -1213,18 +1297,22 @@ void ibr_beginComputePass(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_Begin
 	vkCmdBeginDebugUtilsLabelEXT(cmd, &passDebugLabelInfo);
 
 	VkImageMemoryBarrier2* imageMemoryBarriers = NULL;
-	VkBufferMemoryBarrier2* memoryBarriers = NULL;
+	VkBufferMemoryBarrier2* bufferMemoryBarriers = NULL;
+    VkMemoryBarrier2* memoryBarriers = NULL;
 
 	uint32_t imageBarrierCount = 0;
-	uint32_t memoryBarrierCount = 0;
+	uint32_t bufferMemoryBarrierCount = 0;
+    uint32_t memoryBarrierCount = 0;
 	createPipelineBarriers(graph,
 						(CreatePipelineBarriersDesc)
 						{
 							desc.ResourceStates,
 							&imageMemoryBarriers,
 							&imageBarrierCount,
-							&memoryBarriers,
-							&memoryBarrierCount
+							&bufferMemoryBarriers,
+							&bufferMemoryBarrierCount,
+                            &memoryBarriers,
+                            &memoryBarrierCount
 						});
 
 	vkCmdPipelineBarrier2(cmd, &(VkDependencyInfo)
@@ -1232,8 +1320,10 @@ void ibr_beginComputePass(ibr_RenderGraph* graph, VkCommandBuffer cmd, ibr_Begin
 							.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
 							.imageMemoryBarrierCount = imageBarrierCount,
 							.pImageMemoryBarriers = imageMemoryBarriers,
-							.bufferMemoryBarrierCount = memoryBarrierCount,
-							.pBufferMemoryBarriers = memoryBarriers
+							.bufferMemoryBarrierCount = bufferMemoryBarrierCount,
+							.pBufferMemoryBarriers = bufferMemoryBarriers,
+                            .memoryBarrierCount = memoryBarrierCount,
+                            .pMemoryBarriers = memoryBarriers
 						});
 }
 
@@ -1243,14 +1333,14 @@ void ibr_endComputePass(ibr_RenderGraph* graph, VkCommandBuffer cmd)
 	vkCmdEndDebugUtilsLabelEXT(cmd);
 }
 
-ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState state, VkPipelineStageFlags2 stage)
+ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage)
 {
 	ib_assert(resource->Type == ibr_ResourceType_Texture);
 
-	bool isDepth = (state & ibr_TextureStateFlag_Depth) != 0;
-	switch (state & ibr_TextureState_Mask)
+	bool isDepth = (state & ibr_ResourceStateFlag_Depth) != 0;
+	switch (state & ibr_ResourceState_Mask)
 	{
-		case ibr_TextureState_Write:
+		case ibr_ResourceState_Write:
 			return (ibr_ResourceState)
 		{
 			.Resource = resource,
@@ -1258,7 +1348,7 @@ ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState stat
 			.ReleaseAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
 			.AcquireAndReleaseStageMask = stage
 		};
-		case ibr_TextureState_Read:
+		case ibr_ResourceState_Read:
 			return (ibr_ResourceState)
 		{
 			.Resource = resource,
@@ -1266,7 +1356,7 @@ ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState stat
 			.AcquireAccessMask = VK_ACCESS_SHADER_READ_BIT,
 			.AcquireAndReleaseStageMask = stage,
 		};
-		case ibr_TextureState_ReadWrite:
+		case ibr_ResourceState_ReadWrite:
             return (ibr_ResourceState)
             {
                 .Resource = resource,
@@ -1275,7 +1365,7 @@ ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState stat
                 .ReleaseAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
                 .AcquireAndReleaseStageMask = stage,
             };
-        case ibr_TextureState_RenderTarget:
+        case ibr_ResourceState_RenderTarget:
             if (isDepth)
             {
                 return (ibr_ResourceState)
@@ -1298,7 +1388,7 @@ ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState stat
                     .AcquireAndReleaseStageMask = stage,
                 };
             }
-		case ibr_TextureState_TransferSrc:
+		case ibr_ResourceState_TransferSrc:
 			ib_assert(stage == VK_PIPELINE_STAGE_TRANSFER_BIT || stage == VK_PIPELINE_STAGE_2_COPY_BIT);
 			return (ibr_ResourceState)
 			{
@@ -1307,7 +1397,7 @@ ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState stat
 				.AcquireAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
 				.AcquireAndReleaseStageMask = stage,
 			};
-		case ibr_TextureState_TransferDst:
+		case ibr_ResourceState_TransferDst:
 			ib_assert(stage == VK_PIPELINE_STAGE_TRANSFER_BIT || stage == VK_PIPELINE_STAGE_2_COPY_BIT);
 			return (ibr_ResourceState)
 			{
@@ -1333,27 +1423,27 @@ ibr_ResourceState ibr_textureToPresentState(ibr_Resource* resource)
 	};
 }
 
-ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state, VkPipelineStageFlags2 stage)
+ibr_ResourceState ibr_gpuMemoryState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage)
 {
-    ib_assert(resource->Type == ibr_ResourceType_Buffer);
+    ib_assert(resource->Type == ibr_ResourceType_GpuMemory || resource->Type == ibr_ResourceType_Buffer);
 
     switch (state)
     {
-        case ibr_BufferState_Write:
+        case ibr_ResourceState_Write:
             return (ibr_ResourceState)
         {
             .Resource = resource,
             .ReleaseAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
             .AcquireAndReleaseStageMask = stage
         };
-        case ibr_BufferState_Read:
+        case ibr_ResourceState_Read:
             return (ibr_ResourceState)
         {
             .Resource = resource,
             .AcquireAccessMask = VK_ACCESS_SHADER_READ_BIT,
             .AcquireAndReleaseStageMask = stage,
         };
-        case ibr_BufferState_ReadWrite:
+        case ibr_ResourceState_ReadWrite:
             return (ibr_ResourceState)
         {
             .Resource = resource,
@@ -1361,7 +1451,7 @@ ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state,
             .ReleaseAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
             .AcquireAndReleaseStageMask = stage,
         };
-        case ibr_BufferState_TransferSrc:
+        case ibr_ResourceState_TransferSrc:
             ib_assert(stage == VK_PIPELINE_STAGE_TRANSFER_BIT || stage == VK_PIPELINE_STAGE_2_COPY_BIT);
             return (ibr_ResourceState)
             {
@@ -1369,7 +1459,7 @@ ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state,
                 .AcquireAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
                 .AcquireAndReleaseStageMask = stage,
             };
-        case ibr_BufferState_TransferDst:
+        case ibr_ResourceState_TransferDst:
             ib_assert(stage == VK_PIPELINE_STAGE_TRANSFER_BIT || stage == VK_PIPELINE_STAGE_2_COPY_BIT);
             return (ibr_ResourceState)
             {
@@ -1377,7 +1467,7 @@ ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state,
                 .ReleaseAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                 .AcquireAndReleaseStageMask = stage,
             };
-        case ibr_BufferState_IndirectDraw:
+        case ibr_ResourceState_IndirectDraw:
             return (ibr_ResourceState)
             {
                 .Resource = resource,
@@ -1389,6 +1479,11 @@ ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state,
 
     ib_assert(false); // Unexpected buffer state!
     return (ibr_ResourceState) { 0 };
+}
+
+ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage)
+{
+    return ibr_gpuMemoryState(resource, state, stage);
 }
 
 void ibr_initDefaultResources(ibr_RenderGraph* graph, VkCommandBuffer commandBuffer, ibr_DefaultResources* resources)
@@ -1439,7 +1534,7 @@ void ibr_initDefaultResources(ibr_RenderGraph* graph, VkCommandBuffer commandBuf
     ibr_ResourceState inStates[ibr_DefaultTexture_Count];
     for (uint32_t i = 0; i < ibr_DefaultTexture_Count; i++)
     {
-        inStates[i] = ibr_textureState(&writeResources[i], ibr_TextureState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
+        inStates[i] = ibr_textureState(&writeResources[i], ibr_ResourceState_TransferDst, VK_PIPELINE_STAGE_2_COPY_BIT);
     }
 
     ibr_beginTransferPass(graph, commandBuffer, (ibr_BeginTransferPassDesc)
@@ -1480,7 +1575,7 @@ void ibr_initDefaultResources(ibr_RenderGraph* graph, VkCommandBuffer commandBuf
     ibr_ResourceState outStates[ibr_DefaultTexture_Count];
     for (uint32_t i = 0; i < ibr_DefaultTexture_Count; i++)
     {
-        outStates[i] = ibr_textureState(&writeResources[i], ibr_TextureState_Read, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        outStates[i] = ibr_textureState(&writeResources[i], ibr_ResourceState_Read, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     }
     ibr_barriers(graph, commandBuffer, (ibr_BarriersDesc)
                  {

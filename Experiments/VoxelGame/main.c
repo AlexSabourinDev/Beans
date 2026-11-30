@@ -15,6 +15,7 @@
 #include "ShaderHeaders/trace_voxels_cs.h"
 #include "ShaderHeaders/debug_geometry_vs.h"
 #include "ShaderHeaders/debug_geometry_ps.h"
+#include "ShaderHeaders/copy_cs.h"
 
 #include <math.h>
 
@@ -283,11 +284,10 @@ static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float 
     }
 }
 
-// Global buffer memory pool end
-
 ib_ComputePipeline ClearColorShader;
 ib_ComputePipeline TraceVoxelsShader;
 ib_GraphicsPipeline DebugGeometryShader;
+ib_ComputePipeline CopyShader;
 
 static void readWholeFileFromHandle(FILE* file, void** output, size_t* outputSize)
 {
@@ -390,7 +390,33 @@ static void loadShaders(void)
                                                                                                   .Format = VK_FORMAT_R8G8B8A8_UNORM
                                                                                               })
                                                    });
+
+    void* copySpv;
+    size_t copySpvSize;
+    readWholeFile("CompiledAssets/Shaders/copy_cs.spv", &copySpv, &copySpvSize);
+    ib_reloadComputePipeline(&Core, &CopyShader, (ib_ComputePipelineDesc)
+                            {
+                                .ShaderDesc = (ib_ShaderDesc)
+                                {
+                                    .EntryPoint = "CS",
+                                    .Code = copySpv,
+                                    .CodeSize = copySpvSize,
+                                    .Stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                                },
+                                .PushConstants = ib_staticArrayRange((VkPushConstantRange[])
+                                                        {
+                                                            {
+                                                                .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+                                                                .offset = 0,
+                                                                .size = sizeof(CopyConstants)
+                                                            }
+                                                        })
+                            });
 }
+
+static uint32_t const MaxDebugGeoVertices = 1024;
+static iba_GpuAllocation DebugGeoVertices;
+static bool FreezeDebugGeo = false;
 
 static void init(void)
 {
@@ -416,7 +442,12 @@ static void init(void)
                                        .SRGB = true
                                    });
 
-    
+
+    DebugGeoVertices = ib_allocGpuMemory(&Core, (ib_GpuMemoryDesc)
+                                         {
+                                             .Size = sizeof(IndirectDrawData) + sizeof(DebugGeoVertex) * MaxDebugGeoVertices,
+                                             .RequiredMemoryFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                         });
 
     // Spin up a graph for GPU-side initialization
     ibr_RenderGraph* graph = beginRenderGraph(NULL);
@@ -451,9 +482,12 @@ static void kill(void)
 
     vkDeviceWaitIdle(Core.LogicalDevice);
 
+    ib_freeGpuMemory(&Core, &DebugGeoVertices);
+
     ibr_killDefaultResources(&Core, &DefaultResources);
     ibr_killRenderGraphs(&Core, Graphs, ib_arrayCount(Graphs));
 
+    ib_freeComputePipeline(&Core, &CopyShader);
     ib_freeGraphicsPipeline(&Core, &DebugGeometryShader);
     ib_freeComputePipeline(&Core, &ClearColorShader);
     ib_freeComputePipeline(&Core, &TraceVoxelsShader);
@@ -506,23 +540,35 @@ static void renderScene(SceneFrameData scene)
         ibr_Resource renderOutput = ibr_allocPassResource(graph, commands,
             ibr_transientTextureResourceDesc(ibr_ScreenExtent, VK_FORMAT_R8G8B8A8_UNORM, ibr_TransientTextureFlag_ColorAttachmentBit | ibr_TransientTextureFlag_StorageBit | ibr_TransientTextureFlag_TransferSrcBit, "Render Output"));
 
-        const uint32_t maxDebugGeoVertices = 1024;
-        ibr_Resource debugGeoVertices = ibr_allocTransientBufferResource(graph,
-                                                                            commands,
-                                                                            NULL,
-                                                                            sizeof(IndirectDrawData) + sizeof(DebugGeoVertex) * maxDebugGeoVertices,
-                                                                            ibr_TransientBufferFlag_IndirectDrawBit | ibr_TransientBufferFlag_StorageBufferBit | ibr_TransientBufferFlag_Device, "DebugGeo Vertices");
+        ibr_Resource debugGeoVertices = ibr_allocPassResource(graph, commands, ibr_gpuMemoryResourceDesc(DebugGeoVertices.GPUMemory));
 
-        // Make sure we have reasonable defaults.
-        ibr_writeResource(graph, commands, &debugGeoVertices, (ibr_WriteData)
-                          {
-                              .Data = &(IndirectDrawData) { .InstanceCount = 1u },
-                              .Size = sizeof(IndirectDrawData)
-                          });
+        // GPU memcpy of indirect draw params
+        if (!FreezeDebugGeo)
+        {
+            ibr_TransientGpuMemory transientMemory = ibr_allocTransientGpuMemory(graph, sizeof(IndirectDrawData), 0u);
+            memcpy(transientMemory.CpuMemory, &(IndirectDrawData) { .InstanceCount = 1u }, sizeof(IndirectDrawData));
+
+            ibr_beginComputePass(graph, commands, (ibr_BeginComputePassDesc)
+                                 {
+                                     .ResourceStates =
+                                     {
+                                         ibr_gpuMemoryState(&debugGeoVertices, ibr_ResourceState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                     },
+                                     .PassName = "Copy Indirect Params"
+                                 });
+
+            CopyConstants constants = { transientMemory.GpuMemory, debugGeoVertices.GpuMemory, sizeof(IndirectDrawData) };
+            vkCmdPushConstants(commands, CopyShader.Layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, CopyShader.VulkanPipeline);
+            ib_assert(sizeof(IndirectDrawData) % sizeof(cv4u) == 0);
+            vkCmdDispatch(commands, cu_div_ceil(sizeof(IndirectDrawData), sg_CopyCSThreadGroupSize.x), 1u, 1u);
+
+            ibr_endComputePass(graph, commands);
+        }
 
         DebugData frameDebugData =
         {
-            .DebugGeo = { .DebugLineBuffer = debugGeoVertices.Buffer->DeviceAddress, .MaxLineVertices = maxDebugGeoVertices },
+            .DebugGeo = { .DebugLineBuffer = DebugGeoVertices.GPUMemory, .MaxLineVertices = MaxDebugGeoVertices, .Freeze = FreezeDebugGeo },
             .CursorPos = CursorPos
         };
 
@@ -544,8 +590,8 @@ static void renderScene(SceneFrameData scene)
                                  {
                                      .ResourceStates =
                                      {
-                                         ibr_textureState(&renderOutput, ibr_TextureState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&clearColorConstants, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_textureState(&renderOutput, ibr_ResourceState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&clearColorConstants, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                      },
                                      .PassName = "ClearColor"
                                  });
@@ -607,11 +653,11 @@ static void renderScene(SceneFrameData scene)
                                  {
                                      .ResourceStates =
                                      {
-                                         ibr_textureState(&renderOutput, ibr_TextureState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&traceVoxelsConstants, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&tracePageBitmask, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&tracePageBricks, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&traceBrickBitmasks, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_textureState(&renderOutput, ibr_ResourceState_Write, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&traceVoxelsConstants, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&tracePageBitmask, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&tracePageBricks, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&traceBrickBitmasks, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                      },
                                      .PassName = "TraceVoxels"
                                  });
@@ -649,7 +695,7 @@ static void renderScene(SceneFrameData scene)
                                                                                         .Scale = scene.Camera.Transform.Scale,
                                                                                     },
                                                                                     .ProjectionConstants = projectionTerms,
-                                                                                    .VertexBufferAddress = debugGeoVertices.Buffer->DeviceAddress
+                                                                                    .VertexBufferAddress = DebugGeoVertices.GPUMemory
                                                                                 },
                                                                                 sizeof(DebugGeoVertexConstants), ibr_TransientBufferFlag_UniformBufferBit | ibr_TransientBufferFlag_Device, "ClearColor Constants");
 
@@ -663,7 +709,7 @@ static void renderScene(SceneFrameData scene)
                                       },
                                       .OtherResourceStates =
                                       {
-                                          ibr_bufferState(&debugGeoVertices, ibr_BufferState_IndirectDraw, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT)
+                                          ibr_gpuMemoryState(&debugGeoVertices, ibr_ResourceState_IndirectDraw, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT)
                                       },
                                       .PassName = "DebugGeo"
                                   });
@@ -688,7 +734,7 @@ static void renderScene(SceneFrameData scene)
                                     NULL);
 
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, DebugGeometryShader.VulkanPipeline);
-            vkCmdDrawIndirect(commands, debugGeoVertices.Buffer->VulkanBuffer, 0, 1u, 1u);
+            vkCmdDrawIndirect(commands, DebugGeoVertices.VulkanBuffer, DebugGeoVertices.Offset, 1u, 1u);
 
             ibr_endGraphicsPass(graph, commands);
         }
@@ -700,8 +746,8 @@ static void renderScene(SceneFrameData scene)
                                   {
                                       .ResourceStates =
                                       {
-                                          ibr_textureState(&renderOutput, ibr_TextureState_TransferSrc, VK_PIPELINE_STAGE_TRANSFER_BIT),
-                                          ibr_textureState(&swapchainResource, ibr_TextureState_TransferDst, VK_PIPELINE_STAGE_TRANSFER_BIT)
+                                          ibr_textureState(&renderOutput, ibr_ResourceState_TransferSrc, VK_PIPELINE_STAGE_TRANSFER_BIT),
+                                          ibr_textureState(&swapchainResource, ibr_ResourceState_TransferDst, VK_PIPELINE_STAGE_TRANSFER_BIT)
                                       },
                                       .PassName = "CopyToSwapchain"
                                   });
@@ -806,6 +852,10 @@ static void events(sapp_event const* event)
         else if (event->key_code == SAPP_KEYCODE_P)
         {
             Pause = !Pause;
+        }
+        else if (event->key_code == SAPP_KEYCODE_F)
+        {
+            FreezeDebugGeo = !FreezeDebugGeo;
         }
     }
     else if (event->type == SAPP_EVENTTYPE_MOUSE_DOWN)

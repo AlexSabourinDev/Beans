@@ -9,7 +9,8 @@ shaders = [
     ("clear_color", "clear_color_cs", "compute", "CS"),
     ("trace_voxels", "trace_voxels_cs", "compute", "CS"),
     ("debug_geometry", "debug_geometry_vs", "vertex", "VS"),
-    ("debug_geometry", "debug_geometry_ps", "pixel", "PS")]
+    ("debug_geometry", "debug_geometry_ps", "pixel", "PS"),
+    ("copy", "copy_cs", "compute", "CS")]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Asset Compiler")

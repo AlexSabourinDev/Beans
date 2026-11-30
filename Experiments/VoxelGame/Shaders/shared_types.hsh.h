@@ -44,6 +44,7 @@ typedef struct DebugGeoConstants
 {
     uint64_t DebugLineBuffer;
     uint32_t MaxLineVertices;
+    uint32_t Freeze;
 } DebugGeoConstants;
 
 typedef struct DebugData
@@ -88,3 +89,10 @@ typedef struct IndirectDrawData
     uint32_t FirstVertex;
     uint32_t FirstInstance;
 } IndirectDrawData;
+
+typedef struct CopyConstants
+{
+    uint64_t SourceAddress;
+    uint64_t DestinationAddress;
+    uint32_t Size;
+} CopyConstants;

@@ -151,6 +151,11 @@ typedef union
 	};
 } cv4;
 
+typedef struct 
+{
+	uint32_t x, y, z, w;
+} cv4u;
+
 typedef struct
 {
 	uint16_t x, y, z, w;

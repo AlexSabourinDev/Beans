@@ -59,7 +59,9 @@ void iba_tlsfFree(iba_TlsfAllocator* allocator, iba_TlsfBlock* allocationBlock);
 typedef struct iba_GpuMemoryRoot
 {
     VkDeviceMemory Memory;
-    void *Map;
+    VkBuffer VulkanBuffer;
+    VkDeviceAddress GPUMemory;
+    void *CPUMemory;
 } iba_GpuMemoryRoot;
 
 #define iba_MaxGpuRootAllocations 16
@@ -106,6 +108,8 @@ typedef struct
     VkDeviceSize Offset;
     iba_GpuAllocationId AllocId;
     uint8_t* CPUMemory;
+    VkDeviceAddress GPUMemory;
+    VkBuffer VulkanBuffer;
     iba_GpuAllocationType Type;
 } iba_GpuAllocation;
 

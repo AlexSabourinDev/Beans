@@ -1162,6 +1162,44 @@ void ib_freeBuffer(ib_Core* core, ib_Buffer* buffer)
     iba_gpuFree(&core->Allocator, &buffer->Allocation);
 }
 
+// Loose GPU memory
+
+iba_GpuAllocation ib_allocGpuMemory(ib_Core* core, ib_GpuMemoryDesc desc)
+{
+    VkDeviceBufferMemoryRequirements bufferMemoryRequirements =
+    {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS,
+        .pCreateInfo = &(VkBufferCreateInfo)
+        {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = desc.Size,
+            .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        }
+    };
+    VkMemoryRequirements2 memoryRequirements2 =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,
+    };
+    vkGetDeviceBufferMemoryRequirements(core->LogicalDevice, &bufferMemoryRequirements, &memoryRequirements2);
+
+    iba_GpuAllocationRequest request =
+    {
+        .Alignment = memoryRequirements2.memoryRequirements.alignment,
+        .Size = memoryRequirements2.memoryRequirements.size,
+        .RequiredFlags = desc.RequiredMemoryFlags,
+        .PreferredFlags = desc.PreferredMemoryFlags,
+        .TypeBits = memoryRequirements2.memoryRequirements.memoryTypeBits,
+        .AllocationType = desc.AllocationType
+    };
+
+    return iba_gpuAlloc(&core->Allocator, request);
+}
+
+void ib_freeGpuMemory(ib_Core* core, iba_GpuAllocation* allocation)
+{
+    iba_gpuFree(&core->Allocator, allocation);
+}
+
 // Surface
 static VkSurfaceKHR ib_createWin32VkSurface(VkInstance vkInstance, void const* windowHandle, void const* instanceHandle)
 {

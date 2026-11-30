@@ -2,6 +2,12 @@
 
 void debugGeo_AddLine(DebugGeoConstants constantData, float3 startWorldSpace, uint startColor, float3 endWorldSpace, uint endColor)
 {
+    // Don't update debug geo if frozen.
+    if (constantData.Freeze)
+    {
+        return;
+    }
+
     vk::BufferPointer<IndirectDrawData> drawData = vk::BufferPointer<IndirectDrawData>(constantData.DebugLineBuffer);
 
     uint writeOffset;

@@ -115,6 +115,7 @@ void* ibr_allocTransientMemory(ibr_RenderGraph* graph, size_t size, size_t align
 typedef struct
 {
     void* CpuMemory;
+    VkDeviceAddress GpuMemory;
     VkBuffer Buffer;
     size_t BufferOffset;
 } ibr_TransientGpuMemory;
@@ -133,7 +134,8 @@ enum
 {
     ibr_ResourceType_Undefined = 0,
     ibr_ResourceType_Texture,
-    ibr_ResourceType_Buffer
+    ibr_ResourceType_Buffer,
+    ibr_ResourceType_GpuMemory,
 };
 typedef uint32_t ibr_ResourceType;
 
@@ -147,8 +149,8 @@ typedef struct ibr_Resource
             ib_Texture* Texture;
             VkImageLayout TextureLayout;
         };
-		
         ib_Buffer* Buffer;
+        VkDeviceAddress GpuMemory;
     };
 
     VkPipelineStageFlags2 LastReleaseStageMask;
@@ -169,6 +171,7 @@ typedef struct
         ib_TextureDesc TextureDesc;
         ib_Buffer* Buffer;
         ib_BufferDesc BufferDesc;
+        VkDeviceAddress GpuMemory;
     };
 } ibr_ResourceDesc;
 
@@ -197,6 +200,7 @@ ib_ShaderInput ibr_allocTransientShaderInput(ibr_RenderGraph* graph, ib_AllocSha
 VkCommandBuffer ibr_allocTransientCommandBuffer(ibr_RenderGraph* graph, ib_Queue queue);
 
 ibr_ResourceDesc ibr_textureResourceDesc(ib_Texture* texture, VkImageLayout layout);
+ibr_ResourceDesc ibr_gpuMemoryResourceDesc(VkDeviceAddress gpuMemory);
 
 typedef enum
 {
@@ -370,33 +374,23 @@ inline void ibr_endTransferPass(ibr_RenderGraph* graph, VkCommandBuffer cmd)
 
 enum
 {
-    ibr_TextureState_Write = 0,
-    ibr_TextureState_Read,
-    ibr_TextureState_ReadWrite,
-    ibr_TextureState_TransferSrc,
-    ibr_TextureState_TransferDst,
-    ibr_TextureState_RenderTarget,
-    ibr_TextureState_Mask = 0x0F, // Up to 16 RW states
-    ibr_TextureStateFlag_Depth = 0x10,
+    ibr_ResourceState_Write = 0,
+    ibr_ResourceState_Read,
+    ibr_ResourceState_ReadWrite,
+    ibr_ResourceState_TransferSrc,
+    ibr_ResourceState_TransferDst,
+    ibr_ResourceState_RenderTarget,
+    ibr_ResourceState_IndirectDraw,
+    ibr_ResourceState_Mask = 0x0F, // Up to 16 RW states
+    ibr_ResourceStateFlag_Depth = 0x10,
 };
 
-typedef uint32_t ibr_TextureState;
+typedef uint32_t ibr_ResourceStateFlags;
 
-ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_TextureState state, VkPipelineStageFlags2 stage);
+ibr_ResourceState ibr_textureState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage);
 ibr_ResourceState ibr_textureToPresentState(ibr_Resource* resource);
-
-enum
-{
-    ibr_BufferState_Write = 0,
-    ibr_BufferState_Read,
-    ibr_BufferState_ReadWrite,
-    ibr_BufferState_TransferSrc,
-    ibr_BufferState_TransferDst,
-    ibr_BufferState_IndirectDraw,
-};
-
-typedef uint32_t ibr_BufferState;
-ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_BufferState state, VkPipelineStageFlags2 stage);
+ibr_ResourceState ibr_bufferState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage);
+ibr_ResourceState ibr_gpuMemoryState(ibr_Resource* resource, ibr_ResourceStateFlags state, VkPipelineStageFlags2 stage);
 
 enum
 {

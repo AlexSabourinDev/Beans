@@ -450,6 +450,7 @@ void iba_killGpuAllocator(iba_GpuAllocator *allocator)
     {
         for (uint32_t r = 0; r < iter->RootCount; r++)
         {
+            vkDestroyBuffer(allocator->LogicalDevice, iter->Roots[r].VulkanBuffer, NULL);
             vkFreeMemory(allocator->LogicalDevice, iter->Roots[r].Memory, NULL);
         }
         iba_killTlsfAllocator(&iter->TlsfAllocator);
@@ -496,6 +497,35 @@ static VkDeviceMemory gpuAllocDeviceMemoryFromType(VkDevice logicalDevice, size_
     return memory;
 }
 
+static void createBufferForMemory(VkDevice logicalDevice, VkDeviceSize size, VkDeviceMemory memory, VkBuffer* buffer, VkDeviceAddress* bufferAddress)
+{
+    VkBufferUsageFlags const bufferUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    VkBufferCreateInfo bufferCreate =
+    {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = size,
+        .usage = bufferUsage,
+    };
+    ib_vkCheck(vkCreateBuffer(logicalDevice, &bufferCreate, NULL, buffer));
+
+    VkDebugUtilsObjectNameInfoEXT bufferDebugNameInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+        .objectType = VK_OBJECT_TYPE_BUFFER,
+        .objectHandle = (uint64_t)(*buffer),
+        .pObjectName = "GPU Memory Buffer"
+    };
+
+    ib_vkCheck(vkSetDebugUtilsObjectNameEXT(logicalDevice, &bufferDebugNameInfo));
+
+    ib_vkCheck(vkBindBufferMemory(logicalDevice, *buffer, memory, 0u));
+
+    VkBufferDeviceAddressInfo addressQueryInfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+        .buffer = *buffer,
+    };
+    *bufferAddress = vkGetBufferDeviceAddressKHR(logicalDevice, &addressQueryInfo);
+}
+
 static void addMemoryRoot(iba_GpuAllocator* allocator, uint32_t poolIndex, iba_GpuMemoryPool* pool, iba_MemoryType memoryType)
 {
     ib_assert(pool->RootCount < iba_MaxGpuRootAllocations);
@@ -507,8 +537,10 @@ static void addMemoryRoot(iba_GpuAllocator* allocator, uint32_t poolIndex, iba_G
     if (memoryType.Flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     {
         uint32_t flags = 0;
-        ib_vkCheck(vkMapMemory(allocator->LogicalDevice, root->Memory, 0, VK_WHOLE_SIZE, flags, &root->Map));
+        ib_vkCheck(vkMapMemory(allocator->LogicalDevice, root->Memory, 0, VK_WHOLE_SIZE, flags, &root->CPUMemory));
     }
+
+    createBufferForMemory(allocator->LogicalDevice, allocator->RootMemorySize, root->Memory, &root->VulkanBuffer, &root->GPUMemory);
 
     iba_tlsfAddRoot(&pool->TlsfAllocator, toRootUserData(poolIndex, rootId), allocator->RootMemorySize);
 }
@@ -573,13 +605,15 @@ static iba_GpuAllocation gpuTlsfAlloc(iba_GpuAllocator* allocator, iba_GpuAlloca
     }
 
     uint32_t rootIndex = getRootIndex(tlsfAlloc.Block->RootUserData);
-    uint8_t* mappedMem = foundPool->Roots[rootIndex].Map;
+    uint8_t* mappedMem = foundPool->Roots[rootIndex].CPUMemory;
     iba_GpuAllocation allocation =
     {
         .Memory = foundPool->Roots[rootIndex].Memory,
         .Offset = tlsfAlloc.Offset,
         .AllocId = (uint64_t)tlsfAlloc.Block,
         .CPUMemory = mappedMem != NULL ? mappedMem + tlsfAlloc.Offset : NULL,
+        .GPUMemory = foundPool->Roots[rootIndex].GPUMemory + tlsfAlloc.Offset,
+        .VulkanBuffer = foundPool->Roots[rootIndex].VulkanBuffer,
         .Type = request.AllocationType
     };
 
@@ -601,6 +635,8 @@ static iba_GpuAllocation gpuDeviceAlloc(iba_GpuAllocator* allocator, iba_GpuAllo
                                                          });
     ib_assert(memoryType.Index != UINT32_MAX, "Invalid memory type index.");
     allocation.Memory = gpuAllocDeviceMemoryFromType(allocator->LogicalDevice, request.Size, memoryType);
+
+    createBufferForMemory(allocator->LogicalDevice, request.Size, allocation.Memory, &allocation.VulkanBuffer, &allocation.GPUMemory);
 
     if (memoryType.Flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     {
@@ -648,6 +684,7 @@ void iba_gpuFree(iba_GpuAllocator *allocator, iba_GpuAllocation* allocation)
     }
     else if(allocation->Type == iba_GpuAllocationType_Device)
     {
+        vkDestroyBuffer(allocator->LogicalDevice, allocation->VulkanBuffer, NULL);
         vkFreeMemory(allocator->LogicalDevice, allocation->Memory, NULL);
     }
     else

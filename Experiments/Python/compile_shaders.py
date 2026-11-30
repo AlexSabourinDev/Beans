@@ -3,10 +3,6 @@ import os
 import subprocess
 
 def compileShader(input, output, shaderType, entryPoint):
-    if(os.path.exists(output) and os.path.getmtime(input) < os.path.getmtime(output)):
-        print("Shader Compiler: Input file older than built file.")
-        return
-
     scriptDir = os.path.dirname(os.path.abspath(__file__))
 
     if(shaderType == "compute"):

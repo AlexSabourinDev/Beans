@@ -155,6 +155,9 @@
     <FxCompile Include="..\Python\compile_voxel_game_assets.py">
       <Filter>Python</Filter>
     </FxCompile>
+    <FxCompile Include="Shaders\copy.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\Python\compile_shaders.py">

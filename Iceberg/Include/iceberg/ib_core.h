@@ -166,6 +166,23 @@ typedef struct
 ib_Buffer ib_allocBuffer(ib_Core* core, ib_BufferDesc desc);
 void ib_freeBuffer(ib_Core* core, ib_Buffer* buffer);
 
+typedef enum
+{
+    ib_GpuMemoryType_Device = 0x0001,
+    ib_GpuMemoryType_Host = 0x0002,
+} ib_GpuMemoryType;
+
+typedef struct
+{
+    size_t Size;
+    VkMemoryPropertyFlags RequiredMemoryFlags;
+    VkMemoryPropertyFlags PreferredMemoryFlags;
+    iba_GpuAllocationType AllocationType;
+} ib_GpuMemoryDesc;
+
+iba_GpuAllocation ib_allocGpuMemory(ib_Core* core, ib_GpuMemoryDesc desc);
+void ib_freeGpuMemory(ib_Core* core, iba_GpuAllocation* allocation);
+
 // Surface
 typedef struct
 {

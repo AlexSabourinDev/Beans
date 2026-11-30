@@ -626,9 +626,9 @@ static void update(void)
                                  {
                                      .ResourceStates =
                                      {
-                                         ibr_bufferState(&cullingParamsResource, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&gpuStack, ibr_BufferState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&rasterBatches, ibr_BufferState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&cullingParamsResource, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&gpuStack, ibr_ResourceState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&rasterBatches, ibr_ResourceState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                      },
                                      .PassName = "TriangleCulling"
                                  });
@@ -668,11 +668,11 @@ static void update(void)
                                  {
                                      .ResourceStates =
                                      {
-                                         ibr_textureState(&renderOutput, ibr_TextureState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_textureState(&inputTexture, ibr_TextureState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&rasterizerParams, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&gpuStack, ibr_BufferState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
-                                         ibr_bufferState(&rasterBatches, ibr_BufferState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_textureState(&renderOutput, ibr_ResourceState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_textureState(&inputTexture, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&rasterizerParams, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&gpuStack, ibr_ResourceState_ReadWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                                         ibr_bufferState(&rasterBatches, ibr_ResourceState_Read, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
                                      },
                                      .PassName = "Rasterizer"
                                  });
@@ -699,8 +699,8 @@ static void update(void)
                              {
                                  .ResourceStates =
                                  {
-                                    ibr_textureState(&renderOutput, ibr_TextureState_TransferSrc, VK_PIPELINE_STAGE_TRANSFER_BIT),
-                                    ibr_textureState(&swapchainResource, ibr_TextureState_TransferDst, VK_PIPELINE_STAGE_TRANSFER_BIT)
+                                    ibr_textureState(&renderOutput, ibr_ResourceState_TransferSrc, VK_PIPELINE_STAGE_TRANSFER_BIT),
+                                    ibr_textureState(&swapchainResource, ibr_ResourceState_TransferDst, VK_PIPELINE_STAGE_TRANSFER_BIT)
                                  },
                                  .PassName = "CopyToSwapchain"
                              });
@@ -736,7 +736,7 @@ static void update(void)
 
         ibr_barriers(graph, commands, (ibr_BarriersDesc)
         {
-            ibr_textureState(&swapchainResource, ibr_TextureState_RenderTarget, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+            ibr_textureState(&swapchainResource, ibr_ResourceState_RenderTarget, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
         });
 
         imgui_render(commands, graph->ScreenExtent, swapchainResource.Texture);
