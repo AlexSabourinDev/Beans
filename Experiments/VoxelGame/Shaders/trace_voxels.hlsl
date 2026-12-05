@@ -126,6 +126,8 @@ TraceHit traceVolume(inout DDAState state,
     return hit;
 }
 
+// TODO trace sparse voxel tree?
+
 [numthreads(8, 8, 1)]
 void CS(uint2 dispatchThreadID : SV_DispatchThreadID)
 {

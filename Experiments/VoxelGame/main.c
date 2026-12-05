@@ -89,6 +89,31 @@ ibr_RenderGraph* beginRenderGraph(ib_Surface* surface)
 
 // Voxel Page API
 
+uint32_t spreadThirdBits_1024(uint32_t bits)
+{
+    // Spread bits recursively by doing:
+    // 012 345 67x xxx xxx xxx xxx xxx
+    // 012 3xx xxx xxx 456 7xx xxx xxx
+    // 01x xxx 23x xxx 45x xxx 67x xxx
+    // 0xx 1xx 2xx 3xx 4xx 5xx 6xx 7xx
+
+    // we can do this with shifts like:
+    // x = ((x << 16) | x) & 0x00FF00FF
+    // x = ((x << 8) | x) & 0x00F00F
+    // x = ((x << 4) | x) & 003030303
+    // x = ((x << 2) | x) & 011111111
+
+    // (Interestingly, octal makes easier masks here)
+
+    // But actually, we can use a multiply instead of a shift and or:
+    bits = (bits * 0x00010001) & 0x00FF00FF;
+    bits = (bits * 0x0101) & 0x00F00F;
+    bits = (bits * 0x11) & 003030303;
+    bits = (bits * 0x5) & 011111111;
+
+    return bits;
+}
+
 uint32_t spreadThirdBits_256(uint32_t bits)
 {
     // Spread bits recursively by doing:
@@ -129,6 +154,13 @@ uint32_t spreadThirdBits_16(uint32_t bits)
     bits = (bits * 0x11) & 00303;
     bits = (bits * 0x5) & 01111;
     return bits;
+}
+
+uint32_t zCurve3D_1024(cv3u indices)
+{
+    return spreadThirdBits_1024(indices.x)
+        | (spreadThirdBits_1024(indices.y) << 1u)
+        | (spreadThirdBits_1024(indices.z) << 2u);
 }
 
 uint32_t zCurve3D_256(cv3u indices)
@@ -213,6 +245,164 @@ static vox_Brick* BrickPool;
 static Bitset BrickPoolAllocator;
 static vox_Page TempPage;
 
+typedef struct vox_SparseVolume
+{
+    uint8_t* CompressedOccupancy;
+    uint8_t* CompressedFullOccupancy;
+    uint32_t Width;
+    uint32_t CompressedBitSize;
+} vox_SparseVolume;
+
+cv2u toBitArrayIndex(uint32_t index)
+{
+    return (cv2u) { index >> 3, index & 0x7 };
+}
+
+static vox_SparseVolume vox_optimizeDenseVolume(uint8_t* occupancyVolume, uint32_t volumeWidth)
+{
+    // Volume must be power of 2
+    ib_assert(ib_bitCountU32(volumeWidth) == 1u);
+    // build dense hierarchy
+    // Then traverse down and compact
+    // Single bit for occupancy
+    // Single bit full block
+
+    // Build material palette
+    // Build material similarity hierarchy
+
+    // How to build BVH without exploding memory?
+    //  Maybe not BVHs?
+    //  BVH follows sparse octree cuts. Also saves memory there :thinking:
+
+    // Create:
+    // - Hierarchical bitset
+    // - AABB BVH
+    // TODO: chunk histogram?
+    uint32_t hierarchyLevels = ib_firstBitLowU32(volumeWidth) + 1u;
+
+    #define MaxHierarchyLevels 16
+    uint8_t* denseHierarchy[MaxHierarchyLevels];
+    uint8_t* fullOccupancyBits[MaxHierarchyLevels];
+    uint32_t compactedBitCounts[MaxHierarchyLevels];
+    ib_assert(hierarchyLevels <= MaxHierarchyLevels);
+    #undef MaxHierarchyLevels
+
+    // Construct hierarchy
+    denseHierarchy[0] = occupancyVolume;
+    fullOccupancyBits[0] = occupancyVolume;
+    for (uint32_t level = 1; level < hierarchyLevels; level++)
+    {
+        uint32_t levelVolumeWidth = volumeWidth >> level;
+        uint32_t levelSize = levelVolumeWidth * levelVolumeWidth * levelVolumeWidth;
+        denseHierarchy[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
+        fullOccupancyBits[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
+
+        // While we go through our parent's mask, compact our child list as well.
+        uint32_t childWriteIndex = 0;
+        for (uint32_t writeIndex = 0; writeIndex < levelSize; writeIndex++)
+        {
+            // TODO: Explore chunk indirection
+            
+            uint32_t const childCount = 8u;
+            cv2u readBitIndex = toBitArrayIndex(writeIndex * childCount);
+            uint8_t childOccupancyMask = denseHierarchy[level - 1][readBitIndex.x];
+            uint8_t childFullOccupancyBits = fullOccupancyBits[level - 1][readBitIndex.x];
+
+            bool fullOccupancy = childFullOccupancyBits == 0xFF;
+            bool isSet = childOccupancyMask != 0u;
+
+            cv2u writeBitIndex = toBitArrayIndex(writeIndex);
+            if (isSet)
+            {
+                denseHierarchy[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
+                if (fullOccupancy)
+                {
+                    fullOccupancyBits[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
+                }
+                else
+                {
+                    // Compact our child elements by writing to our list if:
+                    // - Any of our children are set
+                    // - We're not a full occupancy parent
+                    denseHierarchy[level - 1][childWriteIndex] = childOccupancyMask;
+                    fullOccupancyBits[level - 1][childWriteIndex] = childFullOccupancyBits;
+                    childWriteIndex++;
+                }
+            }
+        }
+
+        compactedBitCounts[level - 1] = childWriteIndex * 8u;
+        compactedBitCounts[level] = levelVolumeWidth;
+    }
+
+    
+    uint32_t compressedVolumeSize = 0u;
+    for (uint32_t level = 0; level < hierarchyLevels; level++)
+    {
+        compressedVolumeSize += compactedBitCounts[level];
+    }
+    uint8_t* compressedOccupancyVolume = (uint8_t *)calloc(1u, cu_div_ceil(compressedVolumeSize, 8u));
+    uint8_t* compressedFullOccupancyVolume = (uint8_t *)calloc(1u, cu_div_ceil(compressedVolumeSize, 8u));
+    uint32_t bitWriteStream = 0u;
+    for (int32_t level = hierarchyLevels - 1; level >= 0; level--)
+    {
+        // TODO: Improve this bit writing scheme once we know this is the algorithm we want. Write in chunks of uint64_t
+        for (uint32_t readIndex = 0; readIndex < compactedBitCounts[level]; readIndex++)
+        {
+            cv2u writeBitIndex = toBitArrayIndex(bitWriteStream);
+            bitWriteStream++;
+
+            cv2u readBitIndex = toBitArrayIndex(readIndex);
+            uint8_t readBit = 1u << readBitIndex.y;
+
+            compressedOccupancyVolume[writeBitIndex.x] = (compressedOccupancyVolume[writeBitIndex.x] & ~(readBit)) | (denseHierarchy[level][readBitIndex.x] & readBit);
+            compressedFullOccupancyVolume[writeBitIndex.x] = (compressedFullOccupancyVolume[writeBitIndex.x] & ~(readBit)) | (fullOccupancyBits[level][readBitIndex.x] & readBit);
+        }
+    }
+
+    for (uint32_t level = 1; level < hierarchyLevels; level++)
+    {
+        free(denseHierarchy[level]);
+        free(fullOccupancyBits[level]);
+    }
+
+    return (vox_SparseVolume) {
+        .CompressedOccupancy = compressedOccupancyVolume,
+        .CompressedFullOccupancy = compressedFullOccupancyVolume,
+        .CompressedBitSize = compressedVolumeSize,
+        .Width = volumeWidth,
+    };
+}
+
+static void vox_sinWaveHeightField(uint8_t* denseVolume, uint32_t volumeWidth, float voxelWorldWidth, float sinFrequency, float sinAmplitude, float heightBase)
+{
+    for (uint32_t x = 0; x < volumeWidth; x++)
+    {
+        for (uint32_t y = 0; y < volumeWidth; y++)
+        {
+            for (uint32_t z = 0; z < volumeWidth; z++)
+            {
+                cv3 voxelCenter =
+                {
+                    ((float)x + 0.5f) * voxelWorldWidth,
+                    ((float)y + 0.5f) * voxelWorldWidth,
+                    ((float)z + 0.5f) * voxelWorldWidth,
+                };
+
+                float waveHeight = cosf(cv2_length(cv2_sub((cv2) { voxelCenter.x, voxelCenter.z }, (cv2){32.0f, 32.0f })) * sinFrequency) * sinAmplitude + heightBase;
+
+                if (voxelCenter.y <= waveHeight)
+                {
+                    cv3u brickId = { x, y, z };
+                    uint32_t voxelIndex = zCurve3D_1024(brickId);
+                    cv2u bitIndex = toBitArrayIndex(voxelIndex);
+                    denseVolume[bitIndex.x] |= (1u << bitIndex.y);
+                }
+            }
+        }
+    }
+}
+
 static void vox_init()
 {
     BrickPool = (vox_Brick*)malloc(sizeof(vox_Brick) * vox_PageSize);
@@ -235,6 +425,12 @@ static void vox_init()
     };
     memset(TempPage.BrickIndices, 0xFFFFFFFF, sizeof(uint32_t) * vox_PageSize);
     bitset_init(&TempPage.AllocatedBricks);
+
+    // Temp
+
+    uint8_t* denseVolume = (uint8_t*)calloc(1u, cu_div_ceil(256 * 256 * 256, 8u));
+    vox_sinWaveHeightField(denseVolume, 256, 1.0f / 16.0f, 1.0f, 0.5f, 2.0f);
+    vox_SparseVolume sparseVol = vox_optimizeDenseVolume(denseVolume, 256);
 }
 
 static void vox_kill()
@@ -245,44 +441,6 @@ static void vox_kill()
     free(TempPage.BrickIndices);
 }
 
-static void vox_sinWaveHeightField(vox_Page* page, float voxelWorldWidth, float sinFrequency, float sinAmplitude, float heightBase)
-{
-    uint32_t pageWidthInVoxels = vox_BrickWidth * vox_PageWidth;
-    for (uint32_t x = 0; x < pageWidthInVoxels; x++)
-    {
-        for (uint32_t y = 0; y < pageWidthInVoxels; y++)
-        {
-            for (uint32_t z = 0; z < pageWidthInVoxels; z++)
-            {
-                cv3 voxelCenter =
-                {
-                    ((float)x + 0.5f) * voxelWorldWidth,
-                    ((float)y + 0.5f) * voxelWorldWidth,
-                    ((float)z + 0.5f) * voxelWorldWidth,
-                };
-
-                float waveHeight = cosf(cv2_length(cv2_sub((cv2) { voxelCenter.x, voxelCenter.z }, (cv2){32.0f, 32.0f })) * sinFrequency) * sinAmplitude + heightBase;
-
-                if (voxelCenter.y <= waveHeight)
-                {
-                    cv3u brickId = { x >> vox_BrickWidthBitShift, y >> vox_BrickWidthBitShift, z >> vox_BrickWidthBitShift };
-                    uint32_t brickIndex = zCurve3D_256(brickId);
-                    if (!bitset_isSet(&page->AllocatedBricks, brickIndex))
-                    {
-                        page->BrickIndices[brickIndex] = bitset_alloc(&BrickPoolAllocator);
-                        bitset_set(&page->AllocatedBricks, brickIndex);
-                    }
-
-                    vox_Brick* brick = &BrickPool[page->BrickIndices[brickIndex]];
-
-                    cv3u localVoxelId = { x & vox_BrickWidthBitMask, y & vox_BrickWidthBitMask, z & vox_BrickWidthBitMask };
-                    uint32_t localVoxelIndex = zCurve3D_16(localVoxelId);
-                    *brick = *brick | (1ull << localVoxelIndex);
-                }
-            }
-        }
-    }
-}
 
 ib_ComputePipeline ClearColorShader;
 ib_ComputePipeline TraceVoxelsShader;
@@ -473,7 +631,6 @@ static void init(void)
     }
 
     vox_init();
-    vox_sinWaveHeightField(&TempPage, 0.25f, 0.25f, 1.5f, 4.0f);
 }
 
 static void kill(void)

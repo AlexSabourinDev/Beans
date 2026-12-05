@@ -50,7 +50,7 @@ uint32_t ib_firstBitLowU32(uint32_t value)
 
 uint32_t ib_bitCountU32(uint32_t value)
 {
-	return (uint32_t)_mm_popcnt_u64(value);
+	return (uint32_t)_mm_popcnt_u32(value);
 }
 
 
