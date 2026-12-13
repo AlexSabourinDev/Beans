@@ -247,10 +247,9 @@ static vox_Page TempPage;
 
 typedef struct vox_SparseVolume
 {
-    uint8_t* CompressedOccupancy;
-    uint8_t* CompressedFullOccupancy;
+    uint32_t* CompressedVolume;
     uint32_t Width;
-    uint32_t CompressedBitSize;
+    uint32_t CompressedByteSize;
 } vox_SparseVolume;
 
 cv2u toBitArrayIndex(uint32_t index)
@@ -258,6 +257,99 @@ cv2u toBitArrayIndex(uint32_t index)
     return (cv2u) { index >> 3, index & 0x7 };
 }
 
+// TODO: process in uint32_t chunks
+bool writeToBitstream(uint32_t* writeData, uint32_t* writeBit, uint32_t bufferSizeBytes, uint8_t* readData, size_t dataBitSize)
+{
+    uint32_t readBit = 0u;
+    while (readBit < dataBitSize)
+    {
+        uint32_t writeBitOffset = (*writeBit) & 31u;
+
+        uint32_t readByte = readBit >> 3u;
+        uint32_t data = readData[readByte];
+        uint32_t readBitOffset = readBit & 7u;
+
+        uint32_t readBitCount = dataBitSize - readBit; 
+        readBitCount = ib_min(readBitCount, 8u - readBitOffset);
+        readBitCount = ib_min(readBitCount, 32u - writeBitOffset);
+
+        uint32_t readBitMask = ((1u << readBitCount) - 1u);
+        data = (data >> readBitOffset) & readBitMask;
+
+        uint32_t writeIndex = (*writeBit) / 32u;
+        if (writeIndex * sizeof(uint32_t) > bufferSizeBytes)
+        {
+            ib_assert(false);
+            return false;
+        }
+        writeData[writeIndex] |= (data << writeBitOffset);
+
+        (*writeBit) += readBitCount;
+        readBit += readBitCount;
+    }
+    return true;
+}
+
+void test_bitstream()
+{
+    {
+        uint32_t out = 0u;
+        uint32_t writeIter = 0u;
+        uint8_t data = 0x12;
+        writeToBitstream(&out, &writeIter, 4u, &data, 8u);
+        ib_assert(out == 0x12);
+    }
+
+    {
+        uint32_t out = 0u;
+        uint32_t writeIter = 1u;
+        uint8_t data = 0x12;
+        writeToBitstream(&out, &writeIter, 4u, &data, 8u);
+        ib_assert((out >> 1u) == 0x12);
+    }
+
+    {
+        uint32_t out = 0u;
+        uint32_t writeIter = 0u;
+        uint8_t data = 0x12;
+        writeToBitstream(&out, &writeIter, 4u, &data, 4u);
+        ib_assert(out == 0x2);
+    }
+
+    {
+        uint32_t out = 0u;
+        uint32_t writeIter = 0u;
+        uint16_t data = 0x1234;
+        writeToBitstream(&out, &writeIter, 4u, (uint8_t*)&data, 16u);
+        ib_assert(out == 0x1234);
+    }
+
+    {
+        uint32_t out = 0x1234;
+        uint32_t writeIter = 16u;
+        uint16_t data = 0x1234;
+        writeToBitstream(&out, &writeIter, 4u, (uint8_t*)&data, 16u);
+        ib_assert(out == 0x12341234);
+    }
+
+    {
+        uint32_t out = 0x1234;
+        uint32_t writeIter = 16u;
+        uint16_t data = 0x1234;
+        writeToBitstream(&out, &writeIter, 4u, (uint8_t*)&data, 12u);
+        ib_assert(out == 0x02341234);
+    }
+
+    {
+        uint32_t out[2] = { 0x1234, 0 };
+        uint32_t writeIter = 28u;
+        uint16_t data = 0x1234;
+        writeToBitstream(out, &writeIter, 8u, (uint8_t*)&data, 16u);
+        ib_assert(out[0] == 0x40001234 && out[1] == 0x123);
+    }
+}
+
+#define vox_MaxHierarchyLevels 16
 static vox_SparseVolume vox_optimizeDenseVolume(uint8_t* occupancyVolume, uint32_t volumeWidth)
 {
     // Volume must be power of 2
@@ -280,33 +372,43 @@ static vox_SparseVolume vox_optimizeDenseVolume(uint8_t* occupancyVolume, uint32
     // TODO: chunk histogram?
     uint32_t hierarchyLevels = ib_firstBitLowU32(volumeWidth) + 1u;
 
-    #define MaxHierarchyLevels 16
-    uint8_t* denseHierarchy[MaxHierarchyLevels];
-    uint8_t* fullOccupancyBits[MaxHierarchyLevels];
-    uint32_t compactedBitCounts[MaxHierarchyLevels];
-    ib_assert(hierarchyLevels <= MaxHierarchyLevels);
-    #undef MaxHierarchyLevels
+    typedef struct
+    {
+        uint8_t ChildMask;
+        uint8_t FullOccupancyMask;
+        uint32_t ChildOffset;
+    } TreeNode;
+
+    uint8_t* denseHierarchyTree[vox_MaxHierarchyLevels];
+    uint8_t* fullOccupancyTree[vox_MaxHierarchyLevels];
+    // Don't write out the leaf nodes. They store different information.
+    TreeNode* denseTree[vox_MaxHierarchyLevels];
+    uint32_t activeNodeCounts[vox_MaxHierarchyLevels];
+    ib_assert(hierarchyLevels <= vox_MaxHierarchyLevels);
+
+    // TODO: Explain the algorithm
 
     // Construct hierarchy
-    denseHierarchy[0] = occupancyVolume;
-    fullOccupancyBits[0] = occupancyVolume;
+    denseHierarchyTree[0] = occupancyVolume;
+    fullOccupancyTree[0] = occupancyVolume;
     for (uint32_t level = 1; level < hierarchyLevels; level++)
     {
         uint32_t levelVolumeWidth = volumeWidth >> level;
         uint32_t levelSize = levelVolumeWidth * levelVolumeWidth * levelVolumeWidth;
-        denseHierarchy[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
-        fullOccupancyBits[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
+        denseHierarchyTree[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
+        fullOccupancyTree[level] = (uint8_t *)calloc(1u, cu_div_ceil(levelSize, 8u));
+        denseTree[level] = (TreeNode *)malloc(sizeof(TreeNode) * levelSize);
 
-        // While we go through our parent's mask, compact our child list as well.
-        uint32_t childWriteIndex = 0;
+        uint32_t activeNodeCount = 0u;
         for (uint32_t writeIndex = 0; writeIndex < levelSize; writeIndex++)
         {
             // TODO: Explore chunk indirection
             
             uint32_t const childCount = 8u;
-            cv2u readBitIndex = toBitArrayIndex(writeIndex * childCount);
-            uint8_t childOccupancyMask = denseHierarchy[level - 1][readBitIndex.x];
-            uint8_t childFullOccupancyBits = fullOccupancyBits[level - 1][readBitIndex.x];
+            uint32_t readIndex = writeIndex * childCount;
+            cv2u readBitIndex = toBitArrayIndex(readIndex);
+            uint8_t childOccupancyMask = denseHierarchyTree[level - 1][readBitIndex.x];
+            uint8_t childFullOccupancyBits = fullOccupancyTree[level - 1][readBitIndex.x];
 
             bool fullOccupancy = childFullOccupancyBits == 0xFF;
             bool isSet = childOccupancyMask != 0u;
@@ -314,64 +416,122 @@ static vox_SparseVolume vox_optimizeDenseVolume(uint8_t* occupancyVolume, uint32
             cv2u writeBitIndex = toBitArrayIndex(writeIndex);
             if (isSet)
             {
-                denseHierarchy[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
+                denseHierarchyTree[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
                 if (fullOccupancy)
                 {
-                    fullOccupancyBits[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
-                }
-                else
-                {
-                    // Compact our child elements by writing to our list if:
-                    // - Any of our children are set
-                    // - We're not a full occupancy parent
-                    denseHierarchy[level - 1][childWriteIndex] = childOccupancyMask;
-                    fullOccupancyBits[level - 1][childWriteIndex] = childFullOccupancyBits;
-                    childWriteIndex++;
+                    fullOccupancyTree[level][writeBitIndex.x] |= (1u << writeBitIndex.y);
                 }
             }
         }
-
-        compactedBitCounts[level - 1] = childWriteIndex * 8u;
-        compactedBitCounts[level] = levelVolumeWidth;
     }
 
-    
-    uint32_t compressedVolumeSize = 0u;
-    for (uint32_t level = 0; level < hierarchyLevels; level++)
+    // TODO consider level 0 node count.
+
+    // Compact our array
+    for (uint32_t level = 1; level < hierarchyLevels; level++)
     {
-        compressedVolumeSize += compactedBitCounts[level];
-    }
-    uint8_t* compressedOccupancyVolume = (uint8_t *)calloc(1u, cu_div_ceil(compressedVolumeSize, 8u));
-    uint8_t* compressedFullOccupancyVolume = (uint8_t *)calloc(1u, cu_div_ceil(compressedVolumeSize, 8u));
-    uint32_t bitWriteStream = 0u;
-    for (int32_t level = hierarchyLevels - 1; level >= 0; level--)
-    {
-        // TODO: Improve this bit writing scheme once we know this is the algorithm we want. Write in chunks of uint64_t
-        for (uint32_t readIndex = 0; readIndex < compactedBitCounts[level]; readIndex++)
+        uint32_t levelVolumeWidth = volumeWidth >> level;
+        uint32_t levelSize = levelVolumeWidth * levelVolumeWidth * levelVolumeWidth;
+
+        uint32_t writeIndex = 0;
+        // How many child nodes have we written before our current node.
+        uint32_t prefixNodeCount = 0u;
+        for (uint32_t readIndex = 0; readIndex < levelSize; readIndex+=8)
         {
-            cv2u writeBitIndex = toBitArrayIndex(bitWriteStream);
-            bitWriteStream++;
-
             cv2u readBitIndex = toBitArrayIndex(readIndex);
-            uint8_t readBit = 1u << readBitIndex.y;
+            uint8_t occupancyMask = denseHierarchyTree[level][readBitIndex.x];
+            uint8_t fullOccupancyBits = fullOccupancyTree[level][readBitIndex.x];
 
-            compressedOccupancyVolume[writeBitIndex.x] = (compressedOccupancyVolume[writeBitIndex.x] & ~(readBit)) | (denseHierarchy[level][readBitIndex.x] & readBit);
-            compressedFullOccupancyVolume[writeBitIndex.x] = (compressedFullOccupancyVolume[writeBitIndex.x] & ~(readBit)) | (fullOccupancyBits[level][readBitIndex.x] & readBit);
+            // Read the offset of the first set, non full-occupancy child
+            uint8_t activeChildNodes = occupancyMask & (~fullOccupancyBits);
+            // If there's any active node, then write out our 8 nodes for this level
+            if (activeChildNodes != 0u)
+            {
+                uint8_t firstActiveChild = ib_firstBitLowU32(activeChildNodes);
+
+                // Compact our child elements by writing to our list if:
+                // - Any of our children are set
+                // - We're not a full occupancy parent
+                // Don't write a tree node for leaf nodes.
+                denseTree[level][writeIndex] = (TreeNode)
+                {
+                    .ChildMask = occupancyMask,
+                    .FullOccupancyMask = fullOccupancyBits,
+                    .ChildOffset = prefixNodeCount + firstActiveChild
+                };
+                writeIndex++;
+
+                prefixNodeCount += ib_bitCountU32(activeChildNodes);
+            }
+
+            activeNodeCounts[level] = writeIndex;
         }
     }
 
+    // Compressed volume header:
+    // Level count, u8
+    // Level bit count, u8
+    typedef struct SparseVolumeHeader
+    {
+        uint8_t TreeLevelCount;
+        uint8_t TreeLevelBitCount[vox_MaxHierarchyLevels];
+    } SparseVolumeHeader;
+
+    SparseVolumeHeader header;
+    header.TreeLevelCount = hierarchyLevels - 1;
+
+    uint32_t compressedVolumeBitSize = sizeof(SparseVolumeHeader) * 8u;
     for (uint32_t level = 1; level < hierarchyLevels; level++)
     {
-        free(denseHierarchy[level]);
-        free(fullOccupancyBits[level]);
+        // Compressed data size:
+        // - Each offset is bound by the child's volume size
+        // - Mask and full occupancy mask also live next to each other
+        uint32_t childVolumeCount = activeNodeCounts[level - 1];
+        uint32_t childOffsetBitCount = ib_firstBitHighU32(childVolumeCount) + 1;
+        header.TreeLevelBitCount[level] = childOffsetBitCount;
+        // Child offset + occupancy and full occupancy mask
+        uint32_t nodeBitSize = childOffsetBitCount + sizeof(uint8_t) * 8 * 2;
+        compressedVolumeBitSize += activeNodeCounts[level] * nodeBitSize;
+    }
+
+    // TODO: Reference ryg's Reading bits in too many ways.
+    uint32_t dataSize = cu_div_ceil(compressedVolumeBitSize, 32u) * sizeof(uint32_t);
+    uint32_t* compressedVolume = (uint32_t *)calloc(1u, dataSize);
+    uint32_t writeBit = 0u;
+
+    writeToBitstream(compressedVolume, &writeBit, dataSize, (uint8_t*)&header, sizeof(SparseVolumeHeader) * 8u);
+    for (int32_t level = hierarchyLevels - 1; level > 0; level--)
+    {
+        // TODO: Improve this bit writing scheme once we know this is the algorithm we want. Write in chunks of uint64_t
+        for (uint32_t readIndex = 0; readIndex < activeNodeCounts[level]; readIndex++)
+        {
+            TreeNode* node = &denseTree[level][readIndex];
+            writeToBitstream(compressedVolume, &writeBit, dataSize, &node->ChildMask, 8u);
+            writeToBitstream(compressedVolume, &writeBit, dataSize, &node->FullOccupancyMask, 8u);
+            // Make sure our offsets always fit.
+            ib_assert(ib_firstBitHighU32(node->ChildOffset) < header.TreeLevelBitCount[level]);
+            writeToBitstream(compressedVolume, &writeBit, dataSize, (uint8_t*)&node->ChildOffset, header.TreeLevelBitCount[level]);
+        }
+    }
+    ib_assert(compressedVolumeBitSize == writeBit);
+
+    for (uint32_t level = 1; level < hierarchyLevels; level++)
+    {
+        free(denseHierarchyTree[level]);
+        free(fullOccupancyTree[level]);
+        free(denseTree[level]);
     }
 
     return (vox_SparseVolume) {
-        .CompressedOccupancy = compressedOccupancyVolume,
-        .CompressedFullOccupancy = compressedFullOccupancyVolume,
-        .CompressedBitSize = compressedVolumeSize,
+        .CompressedVolume = compressedVolume,
+        .CompressedByteSize = dataSize,
         .Width = volumeWidth,
     };
+}
+
+static void vox_decompressVolume(vox_SparseVolume* sparseVolume)
+{
+    // TODO
 }
 
 static void vox_sinWaveHeightField(uint8_t* denseVolume, uint32_t volumeWidth, float voxelWorldWidth, float sinFrequency, float sinAmplitude, float heightBase)
@@ -1112,6 +1272,8 @@ static void events(sapp_event const* event)
 }
 
 sapp_desc sokol_main(int argc, char* argv[]) {
+    test_bitstream();
+
     return (sapp_desc) {
         .init_cb = &init,
         .frame_cb = &update,
